@@ -1,103 +1,102 @@
+
 "use client";
 
 import Image from "next/image";
 import type { Product } from "@/types/product";
-import { discountPercent, formatPrice, isDiscounted } from "@/lib/format";
+import {
+  discountPercent,
+  formatPrice,
+  isDiscounted,
+} from "@/lib/format";
 
 type ProductCardProps = {
   product: Product;
-  onSelect?: (product: Product) => void;
+  layout?: "grid" | "rail";
 };
 
-export default function ProductCard({ product, onSelect }: ProductCardProps) {
+export default function ProductCard({
+  product,
+  layout = "grid",
+}: ProductCardProps) {
   const discounted = isDiscounted(product);
+
   const percent = discounted
-    ? discountPercent(product.price as number, product.oldPrice as number)
+    ? discountPercent(
+        product.price as number,
+        product.oldPrice as number
+      )
     : 0;
+
+  const cardWidth =
+    layout === "rail"
+      ? "w-[165px] shrink-0 md:w-[255px]"
+      : "w-full min-w-0";
 
   return (
     <article
-      onClick={() => onSelect?.(product)}
-      className="group flex h-full w-[245px] shrink-0 cursor-pointer flex-col overflow-hidden rounded-[24px] border border-emerald-100/70 bg-white shadow-[0_8px_30px_rgba(16,70,45,0.06)] transition-all duration-300 hover:-translate-y-1.5 hover:shadow-[0_18px_40px_rgba(16,70,45,0.11)] sm:w-[260px]"
+      className={`group relative overflow-hidden rounded-2xl border border-gray-100 bg-white transition-shadow duration-300 hover:shadow-md ${cardWidth}`}
     >
-      {/* Product Image */}
-      <div className="relative flex h-[235px] shrink-0 items-center justify-center overflow-hidden bg-[#f7faf6]">
+      {/* PRODUCT IMAGE */}
+      <div className="relative aspect-[16/9] w-full overflow-hidden bg-white md:aspect-square">
         <Image
           src={product.image}
           alt={product.name}
           fill
-          className="object-contain p-5 transition duration-500 group-hover:scale-105"
-          sizes="260px"
+          draggable={false}
+          className="pointer-events-none select-none object-contain p-2 transition-transform duration-300 group-hover:scale-105 sm:p-4"
+          sizes={
+            layout === "rail"
+              ? "(max-width: 767px) 165px, 255px"
+              : "(max-width: 767px) 50vw, 255px"
+          }
         />
 
-        {/* Discount badge */}
+        {/* DISCOUNT BADGE */}
         {discounted && (
-          <div className="absolute right-3 top-3 rounded-full bg-rose-600 px-3 py-1 text-[11px] font-black text-white shadow">
-            {formatPrice(percent)}٪
-          </div>
+          <span className="absolute right-2 top-2 z-10 rounded-full bg-rose-600 px-2.5 py-1.5 text-[10px] font-black text-white shadow-sm sm:text-xs">
+            {formatPrice(percent)}٪ تخفیف
+          </span>
         )}
 
-        {/* Category Badge */}
-        <div className="absolute left-3 top-3 rounded-full border border-emerald-100 bg-white/90 px-3 py-1 text-[10px] font-bold text-emerald-700 shadow-sm backdrop-blur">
-          {product.category}
-        </div>
+        {/* CATEGORY - DESKTOP */}
+        {product.category && (
+          <span className="absolute left-2 top-2 hidden rounded-full border border-gray-100 bg-white/95 px-3 py-1 text-[10px] font-bold text-gray-600 md:block">
+            {product.category}
+          </span>
+        )}
       </div>
 
-      {/* Content */}
-      <div className="flex flex-1 flex-col p-5 text-right">
-        {/* Product Name */}
-        <h3 className="line-clamp-2 min-h-[52px] text-[15px] font-black leading-7 text-emerald-950">
+      {/* PRODUCT DETAILS - COMPACT ON MOBILE */}
+      <div className="flex flex-col gap-0.5 border-t border-gray-100 px-2 py-1 text-right md:gap-2 md:p-4">
+        {/* نام فقط یک خط؛ ادامه با سه‌نقطه */}
+        <h3 className="truncate text-[11px] font-black leading-4 text-gray-900 md:text-sm md:leading-6">
           {product.name}
         </h3>
 
-        {/* Description */}
-        {product.description && (
-          <p className="mt-2 line-clamp-2 min-h-[40px] text-[11px] leading-5 text-gray-500">
-            {product.description}
-          </p>
-        )}
-
-        {/* Prices */}
-        <div className="mt-3 flex min-h-[48px] flex-wrap items-center gap-x-2 gap-y-1">
+        {/* ردیف قیمت با ارتفاع ثابت تا تخفیف/قیمت قبلی چیدمان را جابه‌جا نکند */}
+        <div className="mt-0.5 flex h-4 items-center gap-1 overflow-hidden whitespace-nowrap md:mt-1 md:h-8 md:gap-2">
           {typeof product.price === "number" ? (
             discounted ? (
               <>
-                <span className="text-[16px] font-black text-rose-600">
+                <span className="text-[11px] font-black text-rose-600 md:text-sm">
                   {formatPrice(product.price)} تومان
                 </span>
-                <span className="text-[13px] font-bold text-gray-400 line-through">
+
+                <span className="text-[10px] text-gray-400 line-through md:text-xs">
                   {formatPrice(product.oldPrice as number)}
-                </span>
-                <span className="rounded-full bg-rose-100 px-2 py-0.5 text-[11px] font-black text-rose-600">
-                  {formatPrice(percent)}٪
                 </span>
               </>
             ) : (
-              <span className="text-[15px] font-black text-emerald-800">
+              <span className="text-[11px] font-black text-gray-900 md:text-sm">
                 {formatPrice(product.price)} تومان
               </span>
             )
           ) : (
-            <span className="text-[11px] font-bold text-gray-500">
+            <span className="text-[10px] font-bold text-gray-500 md:text-xs">
               تماس بگیرید
             </span>
           )}
         </div>
-
-        {/* Button */}
-        <button
-          type="button"
-          onClick={(event) => {
-            event.stopPropagation();
-            onSelect?.(product);
-          }}
-          className="mt-auto flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-700 px-4 py-3 text-xs font-black text-white shadow-sm transition-all duration-300 hover:bg-emerald-800 hover:shadow-md"
-        >
-          مشاهده محصول
-          <span className="text-sm transition-transform duration-300 group-hover:-translate-x-1">
-            ←
-          </span>
-        </button>
       </div>
     </article>
   );
