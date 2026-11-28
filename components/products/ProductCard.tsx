@@ -37,7 +37,7 @@ export default function ProductCard({
       className={`group relative overflow-hidden rounded-2xl border border-gray-100 bg-white transition-shadow duration-300 hover:shadow-md ${cardWidth}`}
     >
       {/* PRODUCT IMAGE */}
-      <div className="relative aspect-square w-full overflow-hidden bg-white">
+      <div className="relative aspect-[16/9] w-full overflow-hidden bg-white md:aspect-square">
         <Image
           src={product.image}
           alt={product.name}
@@ -59,42 +59,40 @@ export default function ProductCard({
         )}
 
         {/* CATEGORY - DESKTOP */}
-        <span className="absolute left-2 top-2 hidden rounded-full border border-gray-100 bg-white/95 px-3 py-1 text-[10px] font-bold text-gray-600 md:block">
-          {product.category}
-        </span>
+        {product.category && (
+          <span className="absolute left-2 top-2 hidden rounded-full border border-gray-100 bg-white/95 px-3 py-1 text-[10px] font-bold text-gray-600 md:block">
+            {product.category}
+          </span>
+        )}
       </div>
 
-      {/* PRODUCT DETAILS - DESKTOP */}
-      <div className="hidden flex-col gap-2 border-t border-gray-100 p-4 text-right md:flex">
-        <h3 className="line-clamp-2 min-h-12 text-sm font-black leading-6 text-gray-900">
+      {/* PRODUCT DETAILS - COMPACT ON MOBILE */}
+      <div className="flex flex-col gap-0.5 border-t border-gray-100 px-2 py-1 text-right md:gap-2 md:p-4">
+        {/* نام فقط یک خط؛ ادامه با سه‌نقطه */}
+        <h3 className="truncate text-[11px] font-black leading-4 text-gray-900 md:text-sm md:leading-6">
           {product.name}
         </h3>
 
-        {product.description && (
-          <p className="line-clamp-2 min-h-10 text-xs leading-5 text-gray-500">
-            {product.description}
-          </p>
-        )}
-
-        <div className="mt-1 flex min-h-8 flex-wrap items-center gap-2">
+        {/* ردیف قیمت با ارتفاع ثابت تا تخفیف/قیمت قبلی چیدمان را جابه‌جا نکند */}
+        <div className="mt-0.5 flex h-4 items-center gap-1 overflow-hidden whitespace-nowrap md:mt-1 md:h-8 md:gap-2">
           {typeof product.price === "number" ? (
             discounted ? (
               <>
-                <span className="text-sm font-black text-rose-600">
+                <span className="text-[11px] font-black text-rose-600 md:text-sm">
                   {formatPrice(product.price)} تومان
                 </span>
 
-                <span className="text-xs text-gray-400 line-through">
+                <span className="text-[10px] text-gray-400 line-through md:text-xs">
                   {formatPrice(product.oldPrice as number)}
                 </span>
               </>
             ) : (
-              <span className="text-sm font-black text-gray-900">
+              <span className="text-[11px] font-black text-gray-900 md:text-sm">
                 {formatPrice(product.price)} تومان
               </span>
             )
           ) : (
-            <span className="text-xs font-bold text-gray-500">
+            <span className="text-[10px] font-bold text-gray-500 md:text-xs">
               تماس بگیرید
             </span>
           )}

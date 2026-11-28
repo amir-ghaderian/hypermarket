@@ -35,6 +35,9 @@ const categories = [
 
 type Category = (typeof categories)[number];
 
+// فقط برای نمایش: محصولات بدون دسته‌بندی واقعی در این بخش می‌آیند
+const KNOWN_CATEGORY_IDS = new Set<string>(categories.map((category) => category.id));
+
 type ProductCatalogProps = {
   products: Product[];
 };
@@ -42,9 +45,14 @@ type ProductCatalogProps = {
 type DragState = {
   pointerId: number;
   startX: number;
+  startY: number;
   startScrollLeft: number;
   rtl: boolean;
+  dragging: boolean;
 };
+
+// حداقل حرکت افقی (پیکسل) برای اینکه یک کلیک، Drag محسوب شود
+const DRAG_THRESHOLD = 6;
 
 // ========================================
 // HORIZONTAL PRODUCT SCROLLER
@@ -59,11 +67,18 @@ function ProductHorizontalScroller({
 
   const dragRef = useRef<DragState | null>(null);
 
+  // فقط بعد از یک Drag واقعی، کلیک بعدی را یک‌بار خنثی کن
+  const suppressClickRef = useRef(false);
+
   // تبدیل چرخ ماوس به اسکرول افقی
   useEffect(() => {
     const element = scrollRef.current;
 
     if (!element) return;
+
+    // قفل حرکت: تا وقتی یک حرکت پیوسته ادامه دارد، صفحه اسکرول نشود
+    let gestureActive = false;
+    let gestureTimer: ReturnType<typeof setTimeout> | undefined;
 
     const handleWheel = (event: WheelEvent) => {
       const maxScroll =
@@ -71,10 +86,8 @@ function ProductHorizontalScroller({
 
       if (maxScroll <= 0) return;
 
-      const delta =
-        Math.abs(event.deltaX) > Math.abs(event.deltaY)
-          ? event.deltaX
-          : event.deltaY;
+      const horizontal = Math.abs(event.deltaX) > Math.abs(event.deltaY);
+      const delta = horizontal ? event.deltaX : event.deltaY;
 
       if (delta === 0) return;
 
@@ -86,17 +99,30 @@ function ProductHorizontalScroller({
       const min = rtl ? -maxScroll : 0;
       const max = rtl ? 0 : maxScroll;
 
-      const next = Math.max(
-        min,
-        Math.min(max, current + (rtl ? -delta : delta))
-      );
+      // در RTL مقدار scrollLeft منفی است و با کم‌شدن آن محتوا به چپ می‌رود.
+      // اسکرول افقی (deltaX) مثل اسکرول نیتیو مرورگر است و در هر دو جهت
+      // باید scrollLeft را زیاد کند؛ اما چرخ عمودی (deltaY) یعنی «رفتن به
+      // جلو» که در RTL برعکس است.
+      const step = rtl && !horizontal ? -delta : delta;
 
-      // اگر به انتهای مسیر رسیده‌ایم، اجازه اسکرول صفحه را بده
-      if (Math.abs(next - current) < 1) return;
+      const next = Math.max(min, Math.min(max, current + step));
 
-      event.preventDefault();
+      const canMove = Math.abs(next - current) >= 0.5;
 
-      element.scrollLeft = next;
+      // در میانه یک حرکت، حتی در ابتدا/انتهای ردیف هم اسکرول صفحه را
+      // متوقف کن تا کارت‌ها هنگام رسیدن به لبه صفحه را تکان ندهند.
+      if (canMove || gestureActive) {
+        event.preventDefault();
+        gestureActive = true;
+        clearTimeout(gestureTimer);
+        gestureTimer = setTimeout(() => {
+          gestureActive = false;
+        }, 180);
+      }
+
+      if (canMove) {
+        element.scrollLeft = next;
+      }
     };
 
     element.addEventListener("wheel", handleWheel, {
@@ -104,6 +130,7 @@ function ProductHorizontalScroller({
     });
 
     return () => {
+      clearTimeout(gestureTimer);
       element.removeEventListener("wheel", handleWheel);
     };
   }, []);
@@ -112,6 +139,9 @@ function ProductHorizontalScroller({
   const handlePointerDown = (
     event: ReactPointerEvent<HTMLDivElement>
   ) => {
+    // کلیک جدید (موس یا لمس): پرچم خنثی‌سازی کلیک قبلی پاک شود
+    suppressClickRef.current = false;
+
     if (event.pointerType !== "mouse" || event.button !== 0) {
       return;
     }
@@ -121,14 +151,16 @@ function ProductHorizontalScroller({
     const rtl =
       window.getComputedStyle(element).direction === "rtl";
 
+    // هنوز Drag نیست؛ فقط نقطه شروع ثبت می‌شود تا کلیک معمولی
+    // بدون تأخیر و بدون قفل‌شدن روی ردیف اجرا شود.
     dragRef.current = {
       pointerId: event.pointerId,
       startX: event.clientX,
+      startY: event.clientY,
       startScrollLeft: element.scrollLeft,
       rtl,
+      dragging: false,
     };
-
-    element.setPointerCapture(event.pointerId);
   };
 
   // حرکت ردیف با کشیدن ماوس
@@ -143,13 +175,37 @@ function ProductHorizontalScroller({
 
     const element = event.currentTarget;
 
-    const distance = event.clientX - drag.startX;
+    let distance = event.clientX - drag.startX;
+    const verticalDistance = event.clientY - drag.startY;
 
-  const nextPosition = drag.rtl
-  ? drag.startScrollLeft - distance
-  : drag.startScrollLeft - distance;
-  
-    element.scrollLeft = nextPosition;
+    // تا وقتی حرکت از آستانه رد نشده، Drag شروع نمی‌شود و کلیک
+    // معمولی دست‌نخورده باقی می‌ماند.
+    if (!drag.dragging) {
+      if (Math.abs(distance) < DRAG_THRESHOLD) return;
+      if (Math.abs(verticalDistance) > Math.abs(distance)) return;
+
+      drag.dragging = true;
+      element.setPointerCapture(event.pointerId);
+
+      // مبدأ را روی نقطه شروع Drag تنظیم کن تا ردیف پرش نکند
+      drag.startX = event.clientX;
+      drag.startScrollLeft = element.scrollLeft;
+      distance = 0;
+    }
+
+    // محتوا باید هم‌جهت با حرکت موس برود (کشیدن به چپ = حرکت محتوا به چپ).
+    // در RTL مقدار scrollLeft منفی است، پس کم‌کردن distance محتوا را به چپ
+    // می‌برد؛ همان فرمول LTR در RTL هم درست است.
+    const nextPosition = drag.startScrollLeft - distance;
+
+    const maxScroll = element.scrollWidth - element.clientWidth;
+    const min = drag.rtl ? -maxScroll : 0;
+    const max = drag.rtl ? 0 : maxScroll;
+
+    element.scrollLeft = Math.max(
+      min,
+      Math.min(max, nextPosition)
+    );
 
     event.preventDefault();
   };
@@ -157,9 +213,20 @@ function ProductHorizontalScroller({
   const handlePointerEnd = (
     event: ReactPointerEvent<HTMLDivElement>
   ) => {
-    if (dragRef.current?.pointerId === event.pointerId) {
-      dragRef.current = null;
+    const drag = dragRef.current;
+
+    if (!drag || drag.pointerId !== event.pointerId) return;
+
+    // فقط اگر واقعاً Drag شده باشد، کلیک بعدی خنثی می‌شود
+    if (drag.dragging) {
+      suppressClickRef.current = true;
+
+      if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+        event.currentTarget.releasePointerCapture(event.pointerId);
+      }
     }
+
+    dragRef.current = null;
   };
 
   return (
@@ -171,12 +238,21 @@ function ProductHorizontalScroller({
       onPointerCancel={handlePointerEnd}
       onLostPointerCapture={handlePointerEnd}
       onDragStart={(event) => event.preventDefault()}
-      className="w-full overflow-x-auto overflow-y-hidden cursor-grab active:cursor-grabbing select-none rounded-xl pb-3"
+      onClickCapture={(event) => {
+        if (!suppressClickRef.current) return;
+
+        suppressClickRef.current = false;
+        event.preventDefault();
+        event.stopPropagation();
+      }}
+      className="w-full overflow-x-auto overflow-y-hidden cursor-grab active:cursor-grabbing select-none rounded-xl pb-2 sm:pb-3"
       style={{
         scrollbarWidth: "auto",
         WebkitOverflowScrolling: "touch",
         overscrollBehaviorX: "contain",
-        touchAction: "pan-x",
+        // روی موبایل اجازه بده لمس عمودی هم به صفحه برسد؛ قفل‌شدن روی
+        // محور افقی باعث برخورد دو اسکرول و لرزش/پرش ردیف می‌شد.
+        touchAction: "pan-x pan-y",
       }}
     >
       <div className="flex w-max items-stretch gap-3 px-1 sm:gap-5">
@@ -207,6 +283,11 @@ export default function ProductCatalog({
       (product) => product.category === category.id
     );
   };
+
+  // محصولات واقعی که دسته‌بندی ندارند (یا خالی است) برای بخش «سایر محصولات»
+  const otherProducts = products.filter(
+    (product) => !KNOWN_CATEGORY_IDS.has(product.category)
+  );
 
   // حرکت به ردیف دسته انتخاب شده
   const scrollToCategory = (category: Category) => {
@@ -242,7 +323,7 @@ export default function ProductCatalog({
 
   return (
     <>
-      <div className="space-y-7 sm:space-y-10">
+      <div className="space-y-4 sm:space-y-10">
 
         {/* CATEGORY NAVIGATION */}
         <section aria-label="دسته‌بندی محصولات">
@@ -286,7 +367,7 @@ export default function ProductCatalog({
         </section>
 
         {/* CATEGORY PRODUCT ROWS */}
-        <div className="space-y-7 sm:space-y-10">
+        <div className="space-y-4 sm:space-y-10">
           {categories.map((category) => {
             const categoryProducts =
               getCategoryProducts(category);
@@ -297,10 +378,10 @@ export default function ProductCatalog({
               <section
                 key={category.id}
                 id={`category-${category.id}`}
-                className="scroll-mt-24 overflow-hidden rounded-2xl border border-gray-100 bg-white p-3 sm:rounded-3xl sm:p-5"
+                className="scroll-mt-24 overflow-hidden rounded-2xl border border-gray-100 bg-white p-2 sm:rounded-3xl sm:p-5"
               >
                 {/* CATEGORY TITLE */}
-                <div className="mb-4 flex items-center justify-between gap-2">
+                <div className="mb-2 flex items-center justify-between gap-2 sm:mb-4">
                   <div className="flex min-w-0 items-center gap-2">
                     <span className="text-xl">
                       {category.emoji}
@@ -334,6 +415,32 @@ export default function ProductCatalog({
               </section>
             );
           })}
+
+          {/* محصولات بدون دسته‌بندی: فقط نمایش، بدون ذخیره در دیتابیس */}
+          {otherProducts.length > 0 && (
+            <section
+              id="category-other"
+              className="scroll-mt-24 overflow-hidden rounded-2xl border border-gray-100 bg-white p-2 sm:rounded-3xl sm:p-5"
+            >
+              <div className="mb-2 flex items-center justify-between gap-2 sm:mb-4">
+                <div className="flex min-w-0 items-center gap-2">
+                  <span className="text-xl">📦</span>
+
+                  <div className="text-right">
+                    <h3 className="text-sm font-black text-gray-900 sm:text-base">
+                      سایر محصولات
+                    </h3>
+
+                    <p className="mt-0.5 text-[10px] text-gray-400">
+                      {otherProducts.length} محصول
+                    </p>
+                  </div>
+                </div>
+              </div>
+
+              <ProductHorizontalScroller products={otherProducts} />
+            </section>
+          )}
         </div>
       </div>
 
