@@ -13,7 +13,7 @@ export default async function Home() {
   return (
     <main
       dir="rtl"
-      className="min-h-screen bg-gray-50 text-gray-900"
+    className="min-h-screen bg-white text-gray-900"
     >
       {/* ================= HEADER ================= */}
       <Header />

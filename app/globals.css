@@ -44,3 +44,59 @@ select {
   animation-iteration-count: infinite;
   will-change: transform;
 }
+
+/* =====================================
+   AMAZING DEALS - INFINITE SLIDER
+===================================== */
+
+#deals .deal-marquee {
+  position: relative;
+  width: 100%;
+  overflow: hidden;
+  direction: ltr;
+  cursor: grab;
+}
+
+#deals .deal-track {
+  display: flex;
+  width: max-content;
+  flex-wrap: nowrap;
+  animation-name: dealTimelineMarquee;
+  animation-timing-function: linear;
+  animation-iteration-count: infinite;
+  animation-play-state: running;
+  will-change: transform;
+}
+
+#deals .deal-marquee:hover .deal-track {
+  animation-play-state: paused;
+}
+
+#deals .deal-marquee:active {
+  cursor: grabbing;
+}
+
+@keyframes dealTimelineMarquee {
+  from {
+    transform: translate3d(0, 0, 0);
+  }
+
+  to {
+    transform: translate3d(-50%, 0, 0);
+  }
+}
+
+/* موبایل و دسکتاپ */
+@media (max-width: 767px) {
+  #deals .deal-marquee {
+    overflow: hidden;
+  }
+}
+
+/* احترام به تنظیمات کاهش حرکت سیستم */
+@media (prefers-reduced-motion: reduce) {
+  #deals .deal-track {
+    animation: none !important;
+    transform: none !important;
+  }
+}

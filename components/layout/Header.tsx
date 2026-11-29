@@ -19,8 +19,15 @@ export default function Header() {
           className="group flex items-center gap-3"
           aria-label="صفحه اصلی"
         >
-          <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-emerald-700 text-xl shadow-sm transition group-hover:scale-105">
+          <div className="hidden h-11 w-11 items-center justify-center rounded-2xl bg-emerald-700 text-xl shadow-sm transition group-hover:scale-105 sm:flex">
             🛒
+          </div>
+
+          {/* Mobile logo text (replaces the cart sticker on small screens only) */}
+          <div className="text-right sm:hidden">
+            <div className="text-base font-black tracking-tight text-emerald-950">
+              هایپرمارکت سعید
+            </div>
           </div>
 
           <div className="hidden text-right sm:block">
