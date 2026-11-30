@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import type { PointerEvent as ReactPointerEvent } from "react";
 import type { Product } from "@/types/product";
 import ProductCard from "@/components/products/ProductCard";
+import ProductDrawer from "@/components/products/ProductDrawer";
 
 const categories = [
   {
@@ -60,8 +61,10 @@ const DRAG_THRESHOLD = 6;
 
 function ProductHorizontalScroller({
   products,
+  onSelect,
 }: {
   products: Product[];
+  onSelect: (product: Product) => void;
 }) {
   const scrollRef = useRef<HTMLDivElement>(null);
 
@@ -261,6 +264,7 @@ function ProductHorizontalScroller({
             key={product.id}
             product={product}
             layout="rail"
+            onSelect={onSelect}
           />
         ))}
       </div>
@@ -277,6 +281,9 @@ export default function ProductCatalog({
 }: ProductCatalogProps) {
   const [activeCategory, setActiveCategory] =
     useState<Category | null>(null);
+
+  const [selectedProduct, setSelectedProduct] =
+    useState<Product | null>(null);
 
   const getCategoryProducts = (category: Category) => {
     return products.filter(
@@ -411,6 +418,7 @@ export default function ProductCatalog({
                 {/* IMPROVED HORIZONTAL SCROLL */}
                 <ProductHorizontalScroller
                   products={categoryProducts}
+                  onSelect={setSelectedProduct}
                 />
               </section>
             );
@@ -438,7 +446,10 @@ export default function ProductCatalog({
                 </div>
               </div>
 
-              <ProductHorizontalScroller products={otherProducts} />
+              <ProductHorizontalScroller
+                products={otherProducts}
+                onSelect={setSelectedProduct}
+              />
             </section>
           )}
         </div>
@@ -496,6 +507,7 @@ export default function ProductCatalog({
                       key={product.id}
                       product={product}
                       layout="grid"
+                      onSelect={setSelectedProduct}
                     />
                   )
                 )}
@@ -515,6 +527,14 @@ export default function ProductCatalog({
           </div>
         </div>
       )}
+
+      {/* ==================================
+          PRODUCT DETAILS DRAWER
+      ================================== */}
+      <ProductDrawer
+        product={selectedProduct}
+        onClose={() => setSelectedProduct(null)}
+      />
     </>
   );
 }

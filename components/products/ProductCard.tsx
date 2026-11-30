@@ -12,11 +12,13 @@ import {
 type ProductCardProps = {
   product: Product;
   layout?: "grid" | "rail";
+  onSelect?: (product: Product) => void;
 };
 
 export default function ProductCard({
   product,
   layout = "grid",
+  onSelect,
 }: ProductCardProps) {
   const discounted = isDiscounted(product);
 
@@ -34,7 +36,8 @@ export default function ProductCard({
 
   return (
     <article
-      className={`group relative overflow-hidden rounded-2xl border border-gray-100 bg-white transition-shadow duration-300 hover:shadow-md ${cardWidth}`}
+      onClick={() => onSelect?.(product)}
+      className={`group relative cursor-pointer overflow-hidden rounded-2xl border border-gray-100 bg-white transition-shadow duration-300 hover:shadow-md ${cardWidth}`}
     >
       {/* PRODUCT IMAGE */}
       <div className="relative aspect-[16/9] w-full overflow-hidden bg-white md:aspect-square">
