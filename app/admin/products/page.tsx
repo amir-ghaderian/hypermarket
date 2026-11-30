@@ -43,6 +43,7 @@ export default function ProductsPage() {
   const [editingProduct, setEditingProduct] = useState<Product | null>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [deleting, setDeleting] = useState<string | null>(null);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
 
@@ -169,6 +170,44 @@ export default function ProductsPage() {
       );
     } finally {
       setSaving(false);
+    }
+  }
+
+  async function handleDelete(product: Product) {
+    const label = `«${product.name}»${product.product_code ? ` (کد ${product.product_code})` : ""}`;
+    const confirmed = window.confirm(
+      `حذف دائمی کالای ${label}\n\n` +
+        "این عملیات بازگشت‌ناپذیر است. حذف تنها برای کالاهای بدون سابقهٔ فروش/خرید/گردش انبار و با موجودی صفر انجام می‌شود.",
+    );
+    if (!confirmed) return;
+
+    setMessage("");
+    setError("");
+    setDeleting(product.product_id);
+
+    try {
+      const response = await fetch("/api/products", {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ productId: product.product_id }),
+      });
+      const result = await response.json();
+
+      if (!response.ok || !result.success) {
+        throw new Error(result.message || "حذف کالا انجام نشد.");
+      }
+
+      if (editingProduct && editingProduct.product_id === product.product_id) {
+        setEditingProduct(null);
+        setForm(emptyForm);
+      }
+
+      setMessage(result.message || "کالا حذف شد.");
+      await loadProducts();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "حذف کالا انجام نشد.");
+    } finally {
+      setDeleting(null);
     }
   }
 
@@ -421,14 +460,24 @@ export default function ProductsPage() {
                       </span>
                     </td>
                     <td>
-                      <button
-                        type="button"
-                        className="refresh-button"
-                        onClick={() => startEditing(product)}
-                        disabled={product.variant_id === null || saving}
-                      >
-                        ویرایش
-                      </button>
+                      <div className="row-actions">
+                        <button
+                          type="button"
+                          className="refresh-button"
+                          onClick={() => startEditing(product)}
+                          disabled={product.variant_id === null || saving || deleting !== null}
+                        >
+                          ویرایش
+                        </button>
+                        <button
+                          type="button"
+                          className="danger-button"
+                          onClick={() => void handleDelete(product)}
+                          disabled={saving || deleting !== null}
+                        >
+                          {deleting === product.product_id ? "در حال حذف..." : "حذف کالا"}
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 ))}

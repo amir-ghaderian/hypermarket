@@ -273,3 +273,62 @@ export async function PATCH(request: Request) {
     return NextResponse.json({ success: false, message: "اصلاح اطلاعات کالا انجام نشد." }, { status: 500 });
   }
 }
+
+/**
+ * حذف دائمی کالا (فقط مدیر).
+ *
+ * تمام بررسی‌های ایمنی و خودِ حذف، سمت دیتابیس و در یک تراکنش واحد انجام می‌شود
+ * (تابع delete_product_if_empty در migration 0002). حذف فقط برای کالایی مجاز است که
+ * هیچ سابقهٔ فروش، خرید یا گردش انبار نداشته باشد و موجودی همهٔ واریانت‌های آن صفر باشد.
+ * هیچ فایل تصویری حذف نمی‌شود (تصاویر ممکن است بین چند محصول مشترک باشند).
+ */
+export async function DELETE(request: Request) {
+  const user = await currentUser();
+  if (!user) return NextResponse.json({ message: "ابتدا وارد شوید." }, { status: 401 });
+  if (user.role !== "admin") return NextResponse.json({ message: "فقط مدیر اجازهٔ حذف کالا را دارد." }, { status: 403 });
+
+  let body: { productId?: unknown };
+  try {
+    body = await request.json();
+  } catch {
+    return NextResponse.json({ success: false, message: "درخواست نامعتبر است." }, { status: 400 });
+  }
+
+  const productId = String(body.productId ?? "").trim();
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(productId)) {
+    return NextResponse.json({ success: false, message: "شناسهٔ کالا معتبر نیست." }, { status: 400 });
+  }
+
+  try {
+    const supabase = supabaseAdmin();
+    const { data, error } = await supabase.rpc("delete_product_if_empty", { p_product_id: productId });
+    if (error) {
+      if (error.code === "PGRST202" || /could not find the function/i.test(error.message)) {
+        return NextResponse.json(
+          { success: false, message: "تابع حذف امن روی دیتابیس نصب نشده است (migration 0002 هنوز اجرا نشده)." },
+          { status: 503 },
+        );
+      }
+      throw error;
+    }
+    const result = (data ?? {}) as {
+      ok?: boolean;
+      message?: string;
+      deleted_name?: string;
+      deleted_code?: string;
+    };
+    if (!result.ok) {
+      return NextResponse.json(
+        { success: false, message: result.message || "حذف این کالا مجاز نیست." },
+        { status: 409 },
+      );
+    }
+    return NextResponse.json({
+      success: true,
+      message: `کالای «${result.deleted_name ?? ""}» (کد ${result.deleted_code ?? "—"}) برای همیشه حذف شد.`,
+    });
+  } catch (error) {
+    console.error("Product delete failed:", error);
+    return NextResponse.json({ success: false, message: "حذف کالا انجام نشد." }, { status: 500 });
+  }
+}
