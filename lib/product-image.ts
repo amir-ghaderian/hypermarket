@@ -1,16 +1,22 @@
 import "server-only";
 import fs from "node:fs/promises";
 import path from "node:path";
+import { supabaseAdmin } from "@/lib/supabase-admin";
 
 /**
- * مدیریت مسیر تصویر محصول — فقط روی فایل‌سیستم پروژه (پوشهٔ public).
+ * مدیریت تصویر محصول.
  *
- * تصمیم معماری: هیچ تصویری به Supabase Storage آپلود نمی‌شود؛ در `products.image`
- * فقط مسیر نسبی تصویر داخل پوشهٔ public ذخیره می‌گردد (مثال: /images/products/123.jpg).
- * هیچ فایلی حذف یا جابه‌جا نمی‌شود.
+ * آپلود: تصویرِ انتخاب‌شده از کامپیوتر در Supabase Storage (باکت عمومی «product-images»)
+ * ذخیره می‌شود و آدرس عمومی آن در `products.image` قرار می‌گیرد؛ روی فایل‌سیستم محلی
+ * (public) هیچ چیزی نوشته نمی‌شود.
+ * توابع خواندن (listPublicImages / resolveProductImage) برای اعتبارسنجی مسیرهای قدیمیِ
+ * موجود در public باقی مانده‌اند و هیچ فایل یا مقدار قدیمی‌ای حذف یا تغییر نمی‌کند.
  */
 
 export const PRODUCT_IMAGE_DIR = "/images/products";
+
+/** باکت عمومی Supabase Storage برای تصاویر محصولات. */
+export const PRODUCT_IMAGE_BUCKET = "product-images";
 
 /** پسوندهای مجاز تصویر. */
 const ALLOWED_EXT = new Set([".jpg", ".jpeg", ".png", ".webp"]);
@@ -84,4 +90,66 @@ export async function listPublicImages(dir: string): Promise<{ files: string[] }
     .map((entry) => `${base}/${entry.name}`)
     .sort((a, b) => a.localeCompare(b, "fa"));
   return { files };
+}
+
+/**
+ * آپلود تصویرِ انتخاب‌شده از کامپیوتر در Supabase Storage (باکت عمومی product-images)
+ * و برگرداندن آدرس عمومی قابل‌ذخیره در `products.image`.
+ *
+ * نام شیء امن‌سازی و با پیشوند یکتا ساخته می‌شود تا هیچ تصویر موجودی بازنویسی نشود
+ * (upsert غیرفعال است). هیچ چیزی روی فایل‌سیستم محلی نوشته نمی‌شود.
+ */
+export async function uploadProductImage(file: {
+  name: string;
+  type?: string;
+  arrayBuffer: () => Promise<ArrayBuffer>;
+}): Promise<{ url: string } | { error: string }> {
+  const originalName = String(file?.name ?? "").trim();
+  if (!originalName) return { error: "نام فایل تصویر مشخص نیست." };
+
+  const ext = path.extname(originalName).toLowerCase();
+  if (!ALLOWED_EXT.has(ext)) {
+    return { error: "فرمت تصویر پشتیبانی نمی‌شود (jpg/jpeg/png/webp)." };
+  }
+
+  const safeBase =
+    path
+      .basename(originalName, path.extname(originalName))
+      .replace(/[/\\:*?"<>|\u0000-\u001f]/g, " ")
+      .replace(/\s+/g, " ")
+      .trim()
+      .slice(0, 60) || "product";
+
+  const objectPath = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}-${safeBase}${ext}`;
+
+  let buffer: Buffer;
+  try {
+    buffer = Buffer.from(await file.arrayBuffer());
+  } catch {
+    return { error: "خواندن فایل تصویر ناموفق بود." };
+  }
+  if (!buffer.length) return { error: "فایل تصویر خالی است." };
+
+  const contentType =
+    file.type && /^image\//i.test(file.type)
+      ? file.type
+      : ext === ".png"
+        ? "image/png"
+        : ext === ".webp"
+          ? "image/webp"
+          : "image/jpeg";
+
+  const supabase = supabaseAdmin();
+  const { error } = await supabase.storage
+    .from(PRODUCT_IMAGE_BUCKET)
+    .upload(objectPath, buffer, { contentType, upsert: false });
+
+  if (error) {
+    return { error: `بارگذاری تصویر در Supabase Storage ناموفق بود: ${error.message}` };
+  }
+
+  const { data } = supabase.storage.from(PRODUCT_IMAGE_BUCKET).getPublicUrl(objectPath);
+  if (!data?.publicUrl) return { error: "ساخت آدرس عمومی تصویر ناموفق بود." };
+
+  return { url: data.publicUrl };
 }

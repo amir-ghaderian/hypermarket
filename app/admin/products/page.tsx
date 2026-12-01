@@ -1,7 +1,7 @@
 
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import StoreName from "@/components/store-name";
 
 type Product = {
@@ -46,6 +46,10 @@ export default function ProductsPage() {
   const [deleting, setDeleting] = useState<string | null>(null);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
+  const [uploading, setUploading] = useState(false);
+  const [uploadError, setUploadError] = useState("");
+  const [dragActive, setDragActive] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const loadProducts = useCallback(async () => {
     setLoading(true);
@@ -79,6 +83,34 @@ export default function ProductsPage() {
 
   function updateField(field: keyof typeof emptyForm, value: string) {
     setForm((previous) => ({ ...previous, [field]: value }));
+  }
+
+  /**
+   * فایل انتخاب/رها‌شده از کامپیوتر را در Supabase Storage آپلود می‌کند
+   * و آدرس عمومی برگشتی را در فیلد تصویر همین محصول قرار می‌دهد.
+   */
+  async function uploadImageFromComputer(file: File | null | undefined) {
+    if (!file) return;
+    if (!/\.(jpe?g|png|webp)$/i.test(file.name)) {
+      setUploadError("فرمت تصویر پشتیبانی نمی‌شود (jpg/jpeg/png/webp).");
+      return;
+    }
+
+    setUploadError("");
+    setUploading(true);
+    try {
+      const body = new FormData();
+      body.append("file", file);
+      const response = await fetch("/api/products/image", { method: "POST", body });
+      const result = await response.json();
+      if (!response.ok || !result.success) throw new Error(result.message);
+      updateField("image", result.url as string);
+    } catch (err) {
+      setUploadError(err instanceof Error ? err.message : "بارگذاری تصویر ناموفق بود.");
+    } finally {
+      setUploading(false);
+      if (fileInputRef.current) fileInputRef.current.value = "";
+    }
   }
 
   function startEditing(product: Product) {
@@ -338,16 +370,77 @@ export default function ProductsPage() {
             />
           </label>
 
-          <label>
-            نشانی تصویر محصول
-            <input
-              dir="ltr"
-              value={form.image}
-              onChange={(event) => updateField("image", event.target.value)}
-              placeholder="/images/products/001.jpeg"
-              maxLength={300}
-            />
-          </label>
+          <div style={{ gridColumn: "1 / -1" }}>
+            <div style={{ marginBottom: 6, fontWeight: 700, fontSize: 13 }}>تصویر محصول</div>
+            <div
+              role="button"
+              tabIndex={0}
+              onClick={() => fileInputRef.current?.click()}
+              onKeyDown={(event) => {
+                if (event.key === "Enter" || event.key === " ") {
+                  event.preventDefault();
+                  fileInputRef.current?.click();
+                }
+              }}
+              onDragOver={(event) => {
+                event.preventDefault();
+                setDragActive(true);
+              }}
+              onDragLeave={() => setDragActive(false)}
+              onDrop={(event) => {
+                event.preventDefault();
+                setDragActive(false);
+                void uploadImageFromComputer(event.dataTransfer.files?.[0]);
+              }}
+              style={{
+                border: dragActive ? "2px dashed #2f7d54" : "2px dashed #cfd8d1",
+                borderRadius: 12,
+                padding: "16px 14px",
+                textAlign: "center",
+                cursor: "pointer",
+                background: dragActive ? "#f1f8f3" : "#fbfcfa",
+              }}
+            >
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept="image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp"
+                style={{ display: "none" }}
+                onChange={(event) => {
+                  void uploadImageFromComputer(event.target.files?.[0]);
+                }}
+              />
+              <strong>{uploading ? "در حال بارگذاری تصویر…" : "انتخاب فایل تصویر از کامپیوتر"}</strong>
+              <div style={{ fontSize: 12, color: "#7a8a80", marginTop: 4 }}>
+                برای انتخاب فایل کلیک کن یا آن را اینجا رها کن؛ تصویر در Supabase Storage ذخیره و آدرسش خودکار برای محصول ثبت می‌شود — JPG / JPEG / PNG / WebP
+              </div>
+            </div>
+            {uploadError && (
+              <p style={{ marginTop: 8, color: "#a13b30", fontSize: 13, fontWeight: 700 }}>{uploadError}</p>
+            )}
+            {form.image && (
+              <div style={{ display: "flex", alignItems: "center", gap: 10, marginTop: 10, flexWrap: "wrap" }}>
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src={form.image}
+                  alt="پیش‌نمایش تصویر"
+                  style={{ maxHeight: 110, borderRadius: 10, border: "1px solid #e2e8e3", background: "#fff", padding: 4 }}
+                />
+                <span style={{ fontSize: 12, color: "#7a8a80", wordBreak: "break-all" }}>{form.image}</span>
+                <button
+                  type="button"
+                  className="refresh-button"
+                  onClick={() => {
+                    setUploadError("");
+                    updateField("image", "");
+                  }}
+                  disabled={saving || uploading}
+                >
+                  حذف تصویر
+                </button>
+              </div>
+            )}
+          </div>
 
           <label>
             قیمت قبل از تخفیف (اختیاری)
@@ -442,7 +535,31 @@ export default function ProductsPage() {
                   <tr
                     key={`${product.product_id}-${product.variant_id ?? "none"}`}
                   >
-                    <td>{product.product_code || "—"}</td>
+                    <td>
+                      <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                        {product.image ? (
+                          // eslint-disable-next-line @next/next/no-img-element
+                          <img
+                            src={product.image}
+                            alt={product.name}
+                            loading="lazy"
+                            onError={(event) => {
+                              (event.currentTarget as HTMLImageElement).style.visibility = "hidden";
+                            }}
+                            style={{
+                              width: 34,
+                              height: 34,
+                              objectFit: "cover",
+                              borderRadius: 6,
+                              border: "1px solid #e2e8e3",
+                              background: "#f6f8f6",
+                              flex: "0 0 auto",
+                            }}
+                          />
+                        ) : null}
+                        <span>{product.product_code || "—"}</span>
+                      </div>
+                    </td>
                     <td>{product.name}</td>
                     <td>{product.variant_label || "—"}</td>
                     <td>{product.sale_unit || "—"}</td>
