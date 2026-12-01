@@ -157,7 +157,9 @@ export default function ProductsPage() {
         );
       } else {
         setMessage(
-          `کالا با موفقیت ثبت شد. کد مدل جدید: ${result.code}`,
+          `کالا با موفقیت ثبت شد. کد مدل جدید: ${result.code}${
+            result.warning ? ` — ${result.warning}` : ""
+          }`,
         );
       }
 
