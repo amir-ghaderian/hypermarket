@@ -1,7 +1,7 @@
 
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import StoreName from "@/components/store-name";
 
 type Product = {
@@ -46,10 +46,11 @@ export default function ProductsPage() {
   const [deleting, setDeleting] = useState<string | null>(null);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
-  const [uploading, setUploading] = useState(false);
-  const [uploadError, setUploadError] = useState("");
-  const [dragActive, setDragActive] = useState(false);
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const [availableImages, setAvailableImages] = useState<string[]>([]);
+  const [imagesLoading, setImagesLoading] = useState(false);
+  const [imagesError, setImagesError] = useState("");
+  const [imagePickerOpen, setImagePickerOpen] = useState(false);
+  const [imageSearch, setImageSearch] = useState("");
 
   const loadProducts = useCallback(async () => {
     setLoading(true);
@@ -86,31 +87,43 @@ export default function ProductsPage() {
   }
 
   /**
-   * فایل انتخاب/رها‌شده از کامپیوتر را در Supabase Storage آپلود می‌کند
-   * و آدرس عمومی برگشتی را در فیلد تصویر همین محصول قرار می‌دهد.
+   * فقط فهرست تصویرهای موجود در public پروژه را می‌خواند.
+   * هیچ فایلی آپلود یا در Supabase Storage ذخیره نمی‌شود.
    */
-  async function uploadImageFromComputer(file: File | null | undefined) {
-    if (!file) return;
-    if (!/\.(jpe?g|png|webp)$/i.test(file.name)) {
-      setUploadError("فرمت تصویر پشتیبانی نمی‌شود (jpg/jpeg/png/webp).");
-      return;
-    }
+  const loadPublicImages = useCallback(async () => {
+    setImagesLoading(true);
+    setImagesError("");
 
-    setUploadError("");
-    setUploading(true);
     try {
-      const body = new FormData();
-      body.append("file", file);
-      const response = await fetch("/api/products/image", { method: "POST", body });
+      const response = await fetch("/api/products/image", {
+        cache: "no-store",
+      });
       const result = await response.json();
-      if (!response.ok || !result.success) throw new Error(result.message);
-      updateField("image", result.url as string);
+
+      if (!response.ok || !result.success || !Array.isArray(result.files)) {
+        throw new Error(result.message || "دریافت فهرست تصاویر ناموفق بود.");
+      }
+
+      const imagePaths = result.files.filter(
+        (file: unknown): file is string =>
+          typeof file === "string" && file.startsWith("/"),
+      );
+      setAvailableImages(imagePaths);
     } catch (err) {
-      setUploadError(err instanceof Error ? err.message : "بارگذاری تصویر ناموفق بود.");
+      setImagesError(
+        err instanceof Error
+          ? err.message
+          : "دریافت فهرست تصاویر پوشهٔ public ناموفق بود.",
+      );
     } finally {
-      setUploading(false);
-      if (fileInputRef.current) fileInputRef.current.value = "";
+      setImagesLoading(false);
     }
+  }, []);
+
+  function openImagePicker() {
+    setImagePickerOpen(true);
+    setImageSearch("");
+    void loadPublicImages();
   }
 
   function startEditing(product: Product) {
@@ -371,73 +384,154 @@ export default function ProductsPage() {
           </label>
 
           <div style={{ gridColumn: "1 / -1" }}>
-            <div style={{ marginBottom: 6, fontWeight: 700, fontSize: 13 }}>تصویر محصول</div>
-            <div
-              role="button"
-              tabIndex={0}
-              onClick={() => fileInputRef.current?.click()}
-              onKeyDown={(event) => {
-                if (event.key === "Enter" || event.key === " ") {
-                  event.preventDefault();
-                  fileInputRef.current?.click();
-                }
-              }}
-              onDragOver={(event) => {
-                event.preventDefault();
-                setDragActive(true);
-              }}
-              onDragLeave={() => setDragActive(false)}
-              onDrop={(event) => {
-                event.preventDefault();
-                setDragActive(false);
-                void uploadImageFromComputer(event.dataTransfer.files?.[0]);
-              }}
-              style={{
-                border: dragActive ? "2px dashed #2f7d54" : "2px dashed #cfd8d1",
-                borderRadius: 12,
-                padding: "16px 14px",
-                textAlign: "center",
-                cursor: "pointer",
-                background: dragActive ? "#f1f8f3" : "#fbfcfa",
-              }}
-            >
-              <input
-                ref={fileInputRef}
-                type="file"
-                accept="image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp"
-                style={{ display: "none" }}
-                onChange={(event) => {
-                  void uploadImageFromComputer(event.target.files?.[0]);
-                }}
-              />
-              <strong>{uploading ? "در حال بارگذاری تصویر…" : "انتخاب فایل تصویر از کامپیوتر"}</strong>
-              <div style={{ fontSize: 12, color: "#7a8a80", marginTop: 4 }}>
-                برای انتخاب فایل کلیک کن یا آن را اینجا رها کن؛ تصویر در Supabase Storage ذخیره و آدرسش خودکار برای محصول ثبت می‌شود — JPG / JPEG / PNG / WebP
-              </div>
+            <label style={{ display: "block", fontWeight: 700, fontSize: 13, marginBottom: 6 }}>
+              تصویر محصول
+            </label>
+            <p style={{ margin: "0 0 10px", color: "#718078", fontSize: 12 }}>
+              تصویر از پوشهٔ public پروژه انتخاب می‌شود؛ فقط آدرس آن در اطلاعات محصولِ Supabase ذخیره خواهد شد.
+            </p>
+
+            <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+              <button
+                type="button"
+                className="refresh-button"
+                onClick={openImagePicker}
+                disabled={saving || imagesLoading}
+              >
+                {imagesLoading ? "در حال خواندن تصاویر…" : "انتخاب از تصاویر پروژه"}
+              </button>
+              {form.image && (
+                <button
+                  type="button"
+                  className="refresh-button"
+                  onClick={() => updateField("image", "")}
+                  disabled={saving}
+                >
+                  حذف تصویر انتخاب‌شده
+                </button>
+              )}
             </div>
-            {uploadError && (
-              <p style={{ marginTop: 8, color: "#a13b30", fontSize: 13, fontWeight: 700 }}>{uploadError}</p>
+
+            <label style={{ display: "block", marginTop: 10, fontSize: 12, color: "#52635a" }}>
+              آدرس تصویر (قابل ویرایش)
+              <input
+                type="text"
+                dir="ltr"
+                value={form.image}
+                onChange={(event) => updateField("image", event.target.value)}
+                placeholder="/images/products/179.webp"
+                style={{ width: "100%", marginTop: 5, textAlign: "left" }}
+              />
+            </label>
+
+            {imagePickerOpen && (
+              <div
+                style={{
+                  marginTop: 12,
+                  padding: 12,
+                  border: "1px solid #dfe7e1",
+                  borderRadius: 12,
+                  background: "#fbfcfa",
+                }}
+              >
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                  <strong style={{ fontSize: 13 }}>تصاویر موجود در public/images/products</strong>
+                  <div style={{ display: "flex", gap: 6 }}>
+                    <button
+                      type="button"
+                      className="refresh-button"
+                      onClick={() => void loadPublicImages()}
+                      disabled={imagesLoading}
+                    >
+                      تازه‌سازی
+                    </button>
+                    <button
+                      type="button"
+                      className="refresh-button"
+                      onClick={() => setImagePickerOpen(false)}
+                    >
+                      بستن
+                    </button>
+                  </div>
+                </div>
+
+                <input
+                  type="search"
+                  value={imageSearch}
+                  onChange={(event) => setImageSearch(event.target.value)}
+                  placeholder="جست‌وجوی نام یا مسیر تصویر…"
+                  style={{ width: "100%", marginTop: 10, marginBottom: 10 }}
+                />
+
+                {imagesLoading ? (
+                  <p style={{ margin: 8, color: "#718078", fontSize: 13 }}>در حال خواندن فهرست تصاویر…</p>
+                ) : imagesError ? (
+                  <p style={{ margin: 8, color: "#a13b30", fontSize: 13, fontWeight: 700 }}>{imagesError}</p>
+                ) : availableImages.length === 0 ? (
+                  <p style={{ margin: 8, color: "#718078", fontSize: 13 }}>
+                    تصویری پیدا نشد. فایل‌ها را داخل پوشهٔ public/images/products قرار بده.
+                  </p>
+                ) : availableImages.filter((imagePath) => imagePath.toLowerCase().includes(imageSearch.trim().toLowerCase())).length === 0 ? (
+                  <p style={{ margin: 8, color: "#718078", fontSize: 13 }}>تصویری با این عبارت پیدا نشد.</p>
+                ) : (
+                  <div
+                    style={{
+                      display: "grid",
+                      gridTemplateColumns: "repeat(auto-fill, minmax(112px, 1fr))",
+                      gap: 10,
+                      maxHeight: 360,
+                      overflowY: "auto",
+                    }}
+                  >
+                    {availableImages
+                      .filter((imagePath) => imagePath.toLowerCase().includes(imageSearch.trim().toLowerCase()))
+                      .map((imagePath) => (
+                        <button
+                          key={imagePath}
+                          type="button"
+                          onClick={() => {
+                            updateField("image", imagePath);
+                            setImagePickerOpen(false);
+                          }}
+                          title={`انتخاب ${imagePath}`}
+                          style={{
+                            minWidth: 0,
+                            padding: 7,
+                            border: form.image === imagePath ? "2px solid #2f7d54" : "1px solid #dfe7e1",
+                            borderRadius: 9,
+                            background: form.image === imagePath ? "#f0f8f2" : "#fff",
+                            cursor: "pointer",
+                            textAlign: "center",
+                          }}
+                        >
+                          {/* eslint-disable-next-line @next/next/no-img-element */}
+                          <img
+                            src={imagePath}
+                            alt=""
+                            loading="lazy"
+                            style={{ width: "100%", height: 86, objectFit: "contain", display: "block" }}
+                          />
+                          <span
+                            style={{ display: "block", marginTop: 5, fontSize: 10, color: "#52635a", overflowWrap: "anywhere" }}
+                          >
+                            {imagePath.split("/").pop()}
+                          </span>
+                        </button>
+                      ))}
+                  </div>
+                )}
+              </div>
             )}
+
             {form.image && (
               <div style={{ display: "flex", alignItems: "center", gap: 10, marginTop: 10, flexWrap: "wrap" }}>
                 {/* eslint-disable-next-line @next/next/no-img-element */}
                 <img
                   src={form.image}
                   alt="پیش‌نمایش تصویر"
-                  style={{ maxHeight: 110, borderRadius: 10, border: "1px solid #e2e8e3", background: "#fff", padding: 4 }}
+                  style={{ maxWidth: 140, maxHeight: 110, objectFit: "contain", borderRadius: 10, border: "1px solid #e2e8e3", background: "#fff", padding: 4 }}
                 />
-                <span style={{ fontSize: 12, color: "#7a8a80", wordBreak: "break-all" }}>{form.image}</span>
-                <button
-                  type="button"
-                  className="refresh-button"
-                  onClick={() => {
-                    setUploadError("");
-                    updateField("image", "");
-                  }}
-                  disabled={saving || uploading}
-                >
-                  حذف تصویر
-                </button>
+                <span dir="ltr" style={{ fontSize: 12, color: "#7a8a80", wordBreak: "break-all" }}>{form.image}</span>
               </div>
             )}
           </div>
