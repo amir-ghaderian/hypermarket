@@ -37,6 +37,20 @@ const emptyForm = {
 const money = (value: number | null | undefined) =>
   `${new Intl.NumberFormat("fa-IR").format(value ?? 0)} تومان`;
 
+// ارقام فارسی و عربی را برای مرتب‌سازی به رقم انگلیسی تبدیل می‌کند.
+function normalizeProductCode(value: string) {
+  return value
+    .replace(/[۰-۹]/g, (digit) => String("۰۱۲۳۴۵۶۷۸۹".indexOf(digit)))
+    .replace(/[٠-٩]/g, (digit) => String("٠١٢٣٤٥٦٧٨٩".indexOf(digit)))
+    .trim();
+}
+
+// numeric:true باعث می‌شود بخش‌های عددی کد، عددی مرتب شوند نه الفبایی.
+const productCodeCollator = new Intl.Collator("fa", {
+  numeric: true,
+  sensitivity: "base",
+});
+
 export default function ProductsPage() {
   const [products, setProducts] = useState<Product[]>([]);
   const [form, setForm] = useState(emptyForm);
@@ -257,6 +271,19 @@ export default function ProductsPage() {
       setDeleting(null);
     }
   }
+
+  // فقط ترتیب نمایش را تغییر می‌دهد؛ داده‌های دریافتی یا Supabase تغییر نمی‌کنند.
+  const sortedProducts = [...products].sort((a, b) => {
+    const codeA = normalizeProductCode(a.product_code ?? "");
+    const codeB = normalizeProductCode(b.product_code ?? "");
+
+    // کالاهای بدون کد در انتهای فهرست قرار می‌گیرند.
+    if (!codeA && !codeB) return 0;
+    if (!codeA) return 1;
+    if (!codeB) return -1;
+
+    return productCodeCollator.compare(codeA, codeB);
+  });
 
   const modelCount = new Set(
     products.map((product) => product.product_id),
@@ -625,7 +652,7 @@ export default function ProductsPage() {
                 </tr>
               </thead>
               <tbody>
-                {products.map((product) => (
+                {sortedProducts.map((product) => (
                   <tr
                     key={`${product.product_id}-${product.variant_id ?? "none"}`}
                   >
