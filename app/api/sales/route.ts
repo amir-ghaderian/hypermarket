@@ -13,19 +13,45 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 export async function GET(request: Request) {
   const user = await currentUser();
   if (!user) return NextResponse.json({ message: "ابتدا وارد شوید." }, { status: 401 });
-  if (user.role !== "admin") return NextResponse.json({ message: "فقط مدیر اجازهٔ مشاهدهٔ فاکتورهای قبلی را دارد." }, { status: 403 });
 
   try {
     const url = new URL(request.url);
+    const id = Number(url.searchParams.get("id"));
+    const supabase = supabaseAdmin();
+    if (Number.isSafeInteger(id) && id > 0) {
+      let saleQuery = supabase.from("sales").select("*").eq("id", id);
+      if (user.role !== "admin") saleQuery = saleQuery.eq("created_by", user.id);
+      const { data: sale, error: saleError } = await saleQuery.maybeSingle();
+      if (saleError) throw saleError;
+      if (!sale) return NextResponse.json({ message: "فاکتور پیدا نشد." }, { status: 404 });
+      const [{ data: items, error: itemsError }, { data: customer, error: customerError }, { data: seller, error: sellerError }] = await Promise.all([
+        supabase.from("sale_items").select("id, variant_id, quantity, unit_price, unit_cost").eq("sale_id", id),
+        sale.customer_id ? supabase.from("customers").select("id, name, phone").eq("id", sale.customer_id).maybeSingle() : Promise.resolve({ data: null, error: null }),
+        sale.created_by ? supabase.from("users").select("id, display_name").eq("id", sale.created_by).maybeSingle() : Promise.resolve({ data: null, error: null }),
+      ]);
+      if (itemsError || customerError || sellerError) throw itemsError ?? customerError ?? sellerError;
+      const variantIds = [...new Set((items ?? []).map((item) => item.variant_id))];
+      const { data: variants, error: variantsError } = variantIds.length ? await supabase.from("product_variants").select("id, product_id, variant_code, variant_label, sale_unit").in("id", variantIds) : { data: [], error: null };
+      if (variantsError) throw variantsError;
+      const productIds = [...new Set((variants ?? []).map((variant) => variant.product_id))];
+      const { data: products, error: productsError } = productIds.length ? await supabase.from("products").select("id, name, product_code").in("id", productIds) : { data: [], error: null };
+      if (productsError) throw productsError;
+      const variantMap = new Map((variants ?? []).map((row) => [row.id, row]));
+      const productMap = new Map((products ?? []).map((row) => [row.id, row]));
+      return NextResponse.json({ success: true, invoice: { ...sale, customer_name: customer?.name ?? null, customer_phone: customer?.phone ?? null, seller_name: seller?.display_name ?? null, items: (items ?? []).map((item) => { const variant = variantMap.get(item.variant_id); const product = variant ? productMap.get(variant.product_id) : null; return { ...item, product_name: product?.name ?? variant?.variant_code ?? "کالای نامشخص", product_code: product?.product_code ?? variant?.variant_code ?? "", variant_label: variant?.variant_label ?? "", sale_unit: variant?.sale_unit ?? "" }; }) } });
+    }
+    if (user.role !== "admin") return NextResponse.json({ message: "فقط مدیر اجازهٔ مشاهدهٔ فهرست فاکتورها را دارد." }, { status: 403 });
     const from = url.searchParams.get("from") || "1970-01-01";
     const to = url.searchParams.get("to") || "2999-12-31";
-    const supabase = supabaseAdmin();
+    const start = new Date(`${from}T00:00:00+03:30`).toISOString();
+    const end = new Date(Date.parse(`${to}T00:00:00+03:30`) + 86400000).toISOString();
 
     const { data: sales, error } = await supabase
       .from("sales")
-      .select("id, invoice_number, total_amount, discount, notes, sold_at, created_by, customer_id")
-      .gte("sold_at", `${from}T00:00:00.000Z`)
-      .lte("sold_at", `${to}T23:59:59.999Z`)
+      .select("id, invoice_number, total_amount, discount, notes, sold_at, created_by, customer_id, paid_amount, voided_at")
+      .gte("sold_at", start)
+      .lt("sold_at", end)
+      .is("voided_at", null)
       .order("id", { ascending: false })
       .limit(200);
     if (error) throw error;
@@ -68,6 +94,8 @@ export async function GET(request: Request) {
       sold_at: row.sold_at,
       seller_name: row.created_by ? (userNameById.get(Number(row.created_by)) ?? null) : null,
       customer_name: row.customer_id ? (customerNameById.get(Number(row.customer_id)) ?? null) : null,
+      paid_amount: Number(row.paid_amount ?? 0),
+      voided_at: row.voided_at,
       line_count: lineCount.get(Number(row.id)) ?? 0,
     }));
 
@@ -76,6 +104,79 @@ export async function GET(request: Request) {
     console.error("Invoices fetch from Supabase failed:", error);
     return NextResponse.json({ message: "دریافت فاکتورها ناموفق بود." }, { status: 500 });
   }
+}
+
+async function manageInvoice(request: Request, action: "edit" | "void") {
+  const user = await currentUser();
+  if (!user) return NextResponse.json({ message: "ابتدا وارد شوید." }, { status: 401 });
+  if (user.role !== "admin") return NextResponse.json({ message: "فقط مدیر اجازهٔ مدیریت فاکتورها را دارد." }, { status: 403 });
+  try {
+    const body = await request.json();
+    const saleId = Number(body.saleId);
+    const requestId = typeof body.requestId === "string" ? body.requestId.trim() : "";
+    if (!Number.isSafeInteger(saleId) || saleId < 1 || !UUID_RE.test(requestId)) return NextResponse.json({ message: "شناسهٔ فاکتور یا درخواست معتبر نیست." }, { status: 400 });
+    const supabase = supabaseAdmin();
+    let items: { variant_id: string; quantity: number; unit_price: number; unit_cost: number }[] = [];
+    let customerId: number | null = null;
+    let discount = 0;
+    let paidAmount = 0;
+    if (action === "edit") {
+      if (!Array.isArray(body.items) || body.items.length < 1 || body.items.length > 100) return NextResponse.json({ message: "اقلام فاکتور معتبر نیست." }, { status: 400 });
+      discount = Number(body.discount);
+      paidAmount = Number(body.paidAmount);
+      if (!Number.isSafeInteger(discount) || discount < 0 || !Number.isSafeInteger(paidAmount) || paidAmount < 0) return NextResponse.json({ message: "تخفیف یا مبلغ پرداختی معتبر نیست." }, { status: 400 });
+      if (body.customerId !== null && body.customerId !== "") {
+        customerId = Number(body.customerId);
+        if (!Number.isSafeInteger(customerId) || customerId < 1) return NextResponse.json({ message: "مشتری معتبر نیست." }, { status: 400 });
+      }
+      const { data: oldItems, error: oldItemsError } = await supabase.from("sale_items").select("variant_id,unit_cost").eq("sale_id", saleId);
+      if (oldItemsError) throw oldItemsError;
+      const oldCost = new Map((oldItems ?? []).map((row) => [row.variant_id, Number(row.unit_cost)]));
+      const normalized = new Map<string, { quantity: number; unitPrice: number }>();
+      for (const row of body.items) {
+        const variantId = typeof row.variantId === "string" ? row.variantId.trim() : "";
+        const quantity = Number(row.quantity);
+        const unitPrice = Number(row.unitPrice);
+        if (!UUID_RE.test(variantId) || !Number.isSafeInteger(quantity) || quantity < 1 || quantity > 100000 || !Number.isSafeInteger(unitPrice) || unitPrice < 0) return NextResponse.json({ message: "کالا، تعداد یا قیمت ثبت‌شده معتبر نیست." }, { status: 400 });
+        const current = normalized.get(variantId) ?? { quantity: 0, unitPrice };
+        if (current.unitPrice !== unitPrice) return NextResponse.json({ message: "قیمت یک کالای تکراری باید یکسان باشد." }, { status: 400 });
+        current.quantity += quantity;
+        normalized.set(variantId, current);
+      }
+      const ids = [...normalized.keys()];
+      const { data: variants, error: variantsError } = await supabase.from("product_variants").select("id,purchase_price_toman").in("id", ids);
+      if (variantsError) throw variantsError;
+      const variantMap = new Map((variants ?? []).map((row) => [row.id, row]));
+      if (variantMap.size !== ids.length) return NextResponse.json({ message: "یکی از کالاهای فاکتور پیدا نشد." }, { status: 400 });
+      items = ids.map((variantId) => { const variant = variantMap.get(variantId)!; const item = normalized.get(variantId)!; return { variant_id: variantId, quantity: item.quantity, unit_price: item.unitPrice, unit_cost: oldCost.get(variantId) ?? Number(variant.purchase_price_toman ?? 0) }; });
+    }
+    const { data, error } = await supabase.rpc("manage_sale", {
+      p_sale_id: saleId, p_action: action, p_request_id: requestId,
+      p_customer_id: customerId, p_discount: discount, p_paid_amount: paidAmount,
+      p_items: items, p_actor_id: user.id > 0 ? user.id : null,
+    });
+    if (error) {
+      const message = error.message ?? "";
+      if (message.includes("SALE_HAS_RETURNS")) return NextResponse.json({ message: "این فاکتور برگشت از فروش دارد و قابل ویرایش یا ابطال نیست." }, { status: 409 });
+      if (message.includes("INSUFFICIENT_STOCK")) return NextResponse.json({ message: "موجودی یکی از کالاها برای این ویرایش کافی نیست؛ هیچ تغییری اعمال نشد." }, { status: 409 });
+      if (message.includes("SALE_NOT_FOUND")) return NextResponse.json({ message: "فاکتور پیدا نشد." }, { status: 404 });
+      if (message.includes("SALE_VOIDED")) return NextResponse.json({ message: "فاکتور قبلاً ابطال شده است." }, { status: 409 });
+      if (message.includes("BAD_") || message.includes("REQUEST_ID_REUSED")) return NextResponse.json({ message: "اطلاعات درخواست معتبر نیست." }, { status: 400 });
+      throw error;
+    }
+    return NextResponse.json({ success: true, duplicate: Boolean(data?.duplicate) });
+  } catch (error) {
+    console.error("Invoice management failed:", error);
+    return NextResponse.json({ message: "مدیریت فاکتور ناموفق بود." }, { status: 500 });
+  }
+}
+
+export async function PATCH(request: Request) {
+  return manageInvoice(request, "edit");
+}
+
+export async function DELETE(request: Request) {
+  return manageInvoice(request, "void");
 }
 
 /**
@@ -96,14 +197,13 @@ export async function POST(request: Request) {
   try {
     const body = await request.json();
     const items = body.items as SaleLine[];
-    const discount = Number(body.discount ?? 0);
+    const requestedDiscount = body.discount === undefined || body.discount === null || body.discount === "" ? null : Number(body.discount);
 
     if (
       !Array.isArray(items) ||
       items.length < 1 ||
       items.length > 100 ||
-      !Number.isSafeInteger(discount) ||
-      discount < 0
+      (user.role === "admin" && requestedDiscount !== null && (!Number.isSafeInteger(requestedDiscount) || requestedDiscount < 0))
     ) {
       return NextResponse.json({ message: "اقلام فاکتور یا تخفیف معتبر نیست." }, { status: 400 });
     }
@@ -129,15 +229,20 @@ export async function POST(request: Request) {
     // مشتری انتخاب‌شده باید در Supabase وجود داشته باشد (شناسهٔ واقعی)
     let customerId: number | null = null;
     let customerName: string | null = null;
+    let customerType: "regular" | "wholesale" = "regular";
+    let wholesaleDiscountPercent = 0;
     if (body.customerId !== undefined && body.customerId !== null && body.customerId !== "") {
       const candidate = Number(body.customerId);
       if (!Number.isSafeInteger(candidate) || candidate <= 0) {
         return NextResponse.json({ message: "مشتری انتخاب‌شده معتبر نیست." }, { status: 400 });
       }
-      const { data: customer } = await supabase.from("customers").select("id, name").eq("id", candidate).maybeSingle();
+      const { data: customer, error: customerError } = await supabase.from("customers").select("id, name, customer_type, wholesale_discount_percent").eq("id", candidate).maybeSingle();
+      if (customerError) throw customerError;
       if (!customer) return NextResponse.json({ message: "مشتری انتخاب‌شده معتبر نیست." }, { status: 400 });
       customerId = Number(customer.id);
       customerName = customer.name;
+      customerType = customer.customer_type === "wholesale" ? "wholesale" : "regular";
+      wholesaleDiscountPercent = customerType === "wholesale" ? Number(customer.wholesale_discount_percent ?? 0) : 0;
     }
 
     const variantIds = [...normalized.keys()];
@@ -203,6 +308,9 @@ export async function POST(request: Request) {
     }
 
     const gross = rows.reduce((sum, row) => sum + row.unit_price * row.quantity, 0);
+    const discount = user.role === "admin" && requestedDiscount !== null
+      ? requestedDiscount
+      : customerType === "wholesale" ? Math.round(gross * wholesaleDiscountPercent / 100) : 0;
     if (discount > gross) {
       return NextResponse.json({ message: "مبلغ تخفیف از مبلغ فاکتور بیشتر است." }, { status: 400 });
     }
@@ -255,16 +363,26 @@ export async function POST(request: Request) {
 
       // ارسال مجدد همان درخواست: فاکتور قبلی یکتاست → همان را موفق برگردان (بدون کسر دوباره)
       if (rpcError.code === "23505") {
+        const { data: existing, error: existingError } = await supabase.from("sales").select("id,total_amount,discount,paid_amount,customer_id,sold_at").eq("invoice_number", invoiceNumber).maybeSingle();
+        if (existingError || !existing) throw existingError ?? new Error("Existing invoice not found");
+        if (existing.customer_id) {
+          const { data: existingCustomer, error: existingCustomerError } = await supabase.from("customers").select("name").eq("id", existing.customer_id).maybeSingle();
+          if (existingCustomerError) throw existingCustomerError;
+          customerName = existingCustomer?.name ?? null;
+        }
         return NextResponse.json({
           success: true,
           duplicate: true,
           invoice: {
+            id: Number(existing.id),
             invoiceNumber,
-            total,
-            discount,
-            paid,
-            remaining: total - paid,
-            customerName,
+            subtotal: Number(existing.total_amount) + Number(existing.discount),
+            total: Number(existing.total_amount),
+            discount: Number(existing.discount),
+            paid: Number(existing.paid_amount),
+            remaining: Number(existing.total_amount) - Number(existing.paid_amount),
+            customerName: customerName ?? "مشتری گذری",
+            soldAt: existing.sold_at,
             items: invoiceItems,
           },
         });
@@ -283,16 +401,21 @@ export async function POST(request: Request) {
       throw rpcError;
     }
 
+    const { data: savedSale, error: savedSaleError } = await supabase.from("sales").select("id,total_amount,discount,paid_amount,sold_at").eq("invoice_number", invoiceNumber).single();
+    if (savedSaleError) throw savedSaleError;
     return NextResponse.json(
       {
         success: true,
         invoice: {
+          id: Number(savedSale.id),
           invoiceNumber,
-          total,
-          discount,
-          paid,
-          remaining: total - paid,
-          customerName,
+          subtotal: gross,
+          total: Number(savedSale.total_amount),
+          discount: Number(savedSale.discount),
+          paid: Number(savedSale.paid_amount),
+          remaining: Number(savedSale.total_amount) - Number(savedSale.paid_amount),
+          customerName: customerName ?? "مشتری گذری",
+          soldAt: savedSale.sold_at,
           items: invoiceItems,
         },
       },
