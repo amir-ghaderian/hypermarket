@@ -14,14 +14,15 @@ export async function GET(request: Request) {
   }
   const id = Number(saleId);
   if (!Number.isSafeInteger(id) || id < 1) return NextResponse.json({ message: "شناسه فاکتور معتبر نیست." }, { status: 400 });
-  const [sale, items, returns, customer] = await Promise.all([
+  const [sale, items, returns] = await Promise.all([
     db.from("sales").select("id, invoice_number, customer_id, total_amount, sold_at").eq("id", id).maybeSingle(),
     db.from("sale_items").select("id, variant_id, quantity, unit_price").eq("sale_id", id),
     db.from("sales_returns").select("id, return_number, total_amount, returned_at").eq("sale_id", id).order("id", { ascending: false }),
-    db.from("sales").select("customers(name)").eq("id", id).maybeSingle(),
   ]);
-  if (sale.error || items.error || returns.error || customer.error) return NextResponse.json({ message: "دریافت جزئیات فاکتور ناموفق بود." }, { status: 500 });
+  if (sale.error || items.error || returns.error) return NextResponse.json({ message: "دریافت جزئیات فاکتور ناموفق بود." }, { status: 500 });
   if (!sale.data) return NextResponse.json({ message: "فاکتور پیدا نشد." }, { status: 404 });
+  const customer = await db.from("customers").select("name").eq("id", sale.data.customer_id).maybeSingle();
+  if (customer.error) return NextResponse.json({ message: "دریافت جزئیات فاکتور ناموفق بود." }, { status: 500 });
   const itemIds = (items.data ?? []).map((item) => item.id);
   const { data: returnedItems, error: returnItemsError } = itemIds.length
     ? await db.from("sales_return_items").select("sale_item_id, quantity").in("sale_item_id", itemIds)
@@ -41,7 +42,7 @@ export async function GET(request: Request) {
   if (productsError) return NextResponse.json({ message: "دریافت نام کالا ناموفق بود." }, { status: 500 });
   const productById = new Map((products ?? []).map((product) => [product.id, product]));
   const variantById = new Map((variants ?? []).map((variant) => [variant.id, variant]));
-  return NextResponse.json({ sale: sale.data, customerName: customer.data?.customers && !Array.isArray(customer.data.customers) ? customer.data.customers.name : null, items: (items.data ?? []).map((item) => { const variant = variantById.get(item.variant_id); const product = variant ? productById.get(variant.product_id) : null; return { ...item, product_name: product?.name ?? null, product_code: product?.product_code ?? null, variant_label: variant?.variant_label ?? null, sale_unit: variant?.sale_unit ?? null, returned_quantity: returnedBySaleItem.get(Number(item.id)) ?? 0 }; }), returns: returns.data ?? [] });
+  return NextResponse.json({ sale: sale.data, customerName: customer.data?.name ?? null, items: (items.data ?? []).map((item) => { const variant = variantById.get(item.variant_id); const product = variant ? productById.get(variant.product_id) : null; return { ...item, product_name: product?.name ?? null, product_code: product?.product_code ?? null, variant_label: variant?.variant_label ?? null, sale_unit: variant?.sale_unit ?? null, returned_quantity: returnedBySaleItem.get(Number(item.id)) ?? 0 }; }), returns: returns.data ?? [] });
 }
 
 export async function POST(request: Request) {
