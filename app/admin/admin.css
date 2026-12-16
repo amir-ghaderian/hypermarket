@@ -1141,3 +1141,73 @@ button, input, textarea, select { font-family: var(--font-vazirmatn), Tahoma, sa
   .invoice-body .product-pick-list { max-height: 32vh; }
   .sales-panel-head { align-items: center; }
 }
+
+
+/* ===== کادر انتخاب با جست‌وجوی داخلی (Searchable Dropdown) ===== */
+.ssel { position: relative; display: grid; gap: 8px; }
+.ssel-label { color: #555e54; font-size: 12px; font-weight: 700; }
+.ssel-field {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  min-height: 46px;
+  padding: 10px 13px;
+  text-align: right;
+  color: var(--foreground);
+  background: #fff;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  font: inherit;
+}
+.ssel-field:hover { border-color: #9fb6a0; }
+.ssel-field[aria-expanded="true"] { border-color: #7a9b80; box-shadow: 0 0 0 3px #315b4312; }
+.ssel-value { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ssel-value.closed { color: #4b5349; }
+.ssel-caret { flex: none; color: var(--muted); font-size: 11px; }
+.ssel-hint { color: var(--muted); font-size: 10px; }
+
+/* منوی بازشونده: هم‌عرض کادر، با اسکرول داخلی و بالای سایر پنل‌ها */
+.ssel-menu {
+  position: absolute;
+  z-index: 40;
+  top: 100%;
+  right: 0;
+  left: 0;
+  margin-top: 6px;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding: 10px;
+  background: #fff;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  box-shadow: 0 14px 36px #00000024;
+}
+/* اگر زیر کادر جای کافی نباشد، منو به سمت بالا باز می‌شود تا از صفحه بیرون نزند. */
+.ssel-menu.above { top: auto; bottom: 100%; margin-top: 0; margin-bottom: 6px; }
+.ssel-search { width: 100%; height: 42px; padding: 0 12px; background: #fbfcfa; border: 1px solid var(--border); border-radius: 8px; outline: none; font: inherit; }
+.ssel-search:focus { border-color: #7a9b80; box-shadow: 0 0 0 3px #315b4312; }
+.ssel-count { margin: 8px 2px 6px; color: var(--muted); font-size: 10px; }
+.ssel-list { display: grid; gap: 8px; align-content: start; flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding-left: 2px; }
+.ssel-option { display: flex; justify-content: space-between; align-items: center; gap: 10px; width: 100%; padding: 11px 12px; text-align: right; background: #fff; border: 1px solid var(--border); border-radius: 9px; font: inherit; }
+.ssel-option:hover:not(:disabled) { border-color: #9fb6a0; background: #fbfdfb; }
+.ssel-option:disabled { opacity: 0.5; cursor: not-allowed; }
+.ssel-option strong, .ssel-option small, .ssel-option .pick-meta b { display: block; }
+.ssel-option small { margin-top: 5px; color: var(--muted); font-size: 10px; }
+.ssel-empty { padding: 16px 10px; color: var(--muted); text-align: center; font-size: 12px; }
+
+/* پنل راست: فقط کادر انتخاب مشتری + خلاصهٔ انتخاب */
+.sales-customers { align-self: start; }
+.customer-summary { display: grid; gap: 4px; margin-top: 12px; padding: 12px 14px; background: #f4f8f5; border: 1px solid #dbe6dd; border-radius: 10px; }
+.customer-summary strong { display: block; margin-top: 4px; font-size: 15px; }
+.customer-summary small { color: var(--muted); font-size: 11px; }
+
+/* نوار افزودن کالا در بالای پنل فاکتور (بیرون ناحیهٔ اسکرول تا منو بریده نشود) */
+.invoice-toolbar { flex: none; margin-bottom: 12px; }
+
+@media (max-width: 900px) {
+  .sales-customers { max-height: none; }
+  .ssel-field { min-height: 48px; }
+}

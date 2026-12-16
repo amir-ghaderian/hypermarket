@@ -4,6 +4,7 @@ import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import StoreName from "@/components/store-name";
 import JalaliDateTimePicker, { jalaaliToTehranDate, tehranNowJalali } from "@/components/jalali-datetime-picker";
+import SearchableSelect from "@/components/searchable-select";
 
 // کالا و موجودی از Supabase (همان منبع صفحهٔ موجودی)
 type Product = {
@@ -84,7 +85,6 @@ export default function SalesPage() {
   const [discountPercent, setDiscountPercent] = useState("0");
   // مقدار شمسی به قالب YYYY/MM/DD HH:mm؛ پیش‌فرض: تاریخ و ساعت فعلی تهران.
   const [soldAtJalali, setSoldAtJalali] = useState(() => tehranNowJalali());
-  const [query, setQuery] = useState("");
   const [error, setError] = useState("");
   const [invoice, setInvoice] = useState<Invoice | null>(null);
   const [busy, setBusy] = useState(false);
@@ -92,7 +92,6 @@ export default function SalesPage() {
   const [store, setStore] = useState<StoreInfo>({ storeName: "فروشگاه", phone: "", address: "" });
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [customerId, setCustomerId] = useState("");
-  const [customerQuery, setCustomerQuery] = useState("");
   // مشتری انتخاب‌شده برای نمایش در پنل فاکتور (شناسهٔ ارسالی به API همان customerId است).
   const [selectedCustomer, setSelectedCustomer] = useState<Customer | null>(null);
   const [paid, setPaid] = useState("");
@@ -123,23 +122,61 @@ export default function SalesPage() {
     if (response.ok && data.customers) setCustomers(data.customers);
   }
 
-  useEffect(() => {
-    const timer = window.setTimeout(() => { void loadCustomers(customerQuery); }, 200);
-    return () => window.clearTimeout(timer);
-  }, [customerQuery]);
+  // جست‌وجوی سمت سرور فقط برای پوشش کل مشتریان (فهرست محلی هم فوراً فیلتر می‌شود).
+  const customerSearchTimer = useRef<number | null>(null);
+  function handleCustomerSearch(value: string) {
+    if (customerSearchTimer.current) window.clearTimeout(customerSearchTimer.current);
+    customerSearchTimer.current = window.setTimeout(() => { void loadCustomers(value); }, 300);
+  }
 
-  const filtered = useMemo(
+  const parsedDiscount = Number.isFinite(Number(discountPercent || 0))
+    ? Math.max(0, Math.min(100, Number(discountPercent || 0)))
+    : 0;
+
+  // گزینه‌های منوی انتخاب کالا: نام، کد، واریانت، واحد و دستهٔ کالا در متن جست‌وجو هستند.
+  const productOptions = useMemo(
     () =>
-      products.filter((p) =>
-        p.variant_id &&
-        `${p.product_name ?? ""} ${p.product_code ?? ""} ${p.category ?? ""} ${p.variant_label ?? ""} ${
-          p.sale_unit ?? ""
-        }`
-          .toLowerCase()
-          .includes(query.toLowerCase()),
-      ),
-    [products, query],
+      products.map((p) => {
+        const salePrice = Number(p.sale_price ?? 0);
+        const discountedPrice = Math.round(salePrice * (100 - parsedDiscount) / 100);
+        return {
+          id: p.variant_id,
+          searchText: `${p.product_name ?? ""} ${p.product_code ?? ""} ${p.variant_label ?? ""} ${p.sale_unit ?? ""} ${p.category ?? ""}`,
+          disabled: (p.quantity ?? 0) < 1,
+          content: (
+            <>
+              <span><strong>{p.product_code || "—"} · {p.product_name || "—"}</strong><small>{p.variant_label || "—"} · {p.sale_unit || "—"}</small></span>
+              <span className="pick-meta"><b>قیمت اولیه: {money(salePrice)}</b>{parsedDiscount > 0 && <small>پس از تخفیف: {money(discountedPrice)}</small>}<small>موجودی {fa(p.quantity ?? 0)} {p.sale_unit || ""}</small></span>
+            </>
+          ),
+        };
+      }),
+    [products, parsedDiscount],
   );
+
+  // گزینه‌های منوی انتخاب مشتری (مشتری گذری همیشه گزینهٔ اول است)
+  const customerOptions = useMemo(
+    () => [
+      {
+        id: "walk-in",
+        searchText: "مشتری گذری فروش نقدی",
+        content: <span className="customer-card-main"><strong>مشتری گذری</strong><small>فروش نقدی، بدون ثبت مانده حساب</small></span>,
+      },
+      ...customers.map((customer) => ({
+        id: String(customer.id),
+        searchText: `${customer.name} ${customer.phone ?? ""}`,
+        content: (
+          <>
+            <span className="customer-card-main"><strong>{customer.name}</strong><small dir="ltr">{customer.phone || "بدون شماره تماس"}</small></span>
+            <span className="customer-card-meta"><small>مانده: {money(customer.balance)}</small></span>
+          </>
+        ),
+      })),
+    ],
+    [customers],
+  );
+
+  const availableProductsCount = products.filter((p) => (p.quantity ?? 0) >= 1).length;
 
   const subtotal = cart.reduce((sum, line) => sum + (line.product.sale_price ?? 0) * line.quantity, 0);
   const parsedDiscountPercent = Number(discountPercent || 0);
@@ -209,7 +246,6 @@ export default function SalesPage() {
       setSoldAtJalali(tehranNowJalali());
       setCustomerId("");
       setSelectedCustomer(null);
-      setCustomerQuery("");
       setPaid("");
       requestIdRef.current = newRequestId();
       await load();
@@ -245,25 +281,27 @@ export default function SalesPage() {
       <div className="sales-workspace">
         <section className="sales-customers" aria-label="انتخاب مشتری">
           <div className="sales-panel-head">
-            <div><h2>مشتریان</h2><p>جست‌وجو کن و با یک کلیک انتخاب کن.</p></div>
+            <div><h2>مشتری فاکتور</h2><p>روی کادر بزن، جست‌وجو کن و مشتری را انتخاب کن.</p></div>
             <span className="panel-count">{fa(customers.length)} مشتری</span>
           </div>
-          <label className="customer-search">
-            <input className="search-input" value={customerQuery} onChange={(e) => setCustomerQuery(e.target.value)} placeholder="جست‌وجوی نام یا شماره موبایل…" aria-label="جست‌وجوی مشتری"/>
-          </label>
-          <div className="sales-scroll customer-list" role="listbox" aria-label="فهرست مشتریان">
-            <button type="button" role="option" aria-selected={!customerId} className={`customer-card${customerId ? "" : " selected"}`} onClick={() => chooseCustomer(null)}>
-              <span className="customer-card-main"><strong>مشتری گذری</strong><small>فروش نقدی، بدون ثبت مانده حساب</small></span>
-              {!customerId && <span className="pick-badge">انتخاب‌شده</span>}
-            </button>
-            {customers.map((customer) => {
-              const isSelected = String(customer.id) === customerId;
-              return <button type="button" role="option" aria-selected={isSelected} key={customer.id} className={`customer-card${isSelected ? " selected" : ""}`} onClick={() => chooseCustomer(customer)}>
-                <span className="customer-card-main"><strong>{customer.name}</strong><small dir="ltr">{customer.phone || "بدون شماره تماس"}</small></span>
-                <span className="customer-card-meta"><small>مانده: {money(customer.balance)}</small>{isSelected && <span className="pick-badge">انتخاب‌شده</span>}</span>
-              </button>;
-            })}
-            {customers.length === 0 && <div className="empty-state">{customerQuery ? "مشتری‌ای با این جست‌وجو پیدا نشد." : "هنوز مشتری‌ای ثبت نشده است."}<br/><small>افزودن مشتری از بخش «مشتریان» انجام می‌شود.</small></div>}
+          <SearchableSelect
+            idPrefix="customer"
+            label="انتخاب مشتری"
+            options={customerOptions}
+            onSelect={(id) => chooseCustomer(id === "walk-in" ? null : customers.find((customer) => String(customer.id) === id) ?? null)}
+            onSearchChange={handleCustomerSearch}
+            valueLabel={selectedCustomer ? `${selectedCustomer.name}${selectedCustomer.phone ? ` · ${selectedCustomer.phone}` : ""}` : "مشتری گذری (فروش نقدی)"}
+            searchPlaceholder="جست‌وجوی نام یا شماره موبایل…"
+            emptyText="مشتری‌ای با این جست‌وجو پیدا نشد."
+            hint="افزودن مشتری جدید از بخش «مشتریان» انجام می‌شود."
+          />
+          <div className="customer-summary">
+            <div>
+              <span className="invoice-customer-label">مشتری انتخاب‌شده</span>
+              <strong>{selectedCustomer ? selectedCustomer.name : "مشتری گذری"}</strong>
+            </div>
+            <small dir="ltr">{selectedCustomer ? selectedCustomer.phone || "بدون شماره تماس" : "فروش نقدی"}</small>
+            {selectedCustomer && <small>مانده حساب: {money(selectedCustomer.balance)}</small>}
           </div>
         </section>
 
@@ -272,22 +310,25 @@ export default function SalesPage() {
             <div><h2>فاکتور فروش</h2><p>کالا، تعداد، تخفیف و تاریخ فاکتور</p></div>
             <button type="button" className="secondary-button" onClick={() => setAddOpen(true)}>＋ کالای جدید</button>
           </div>
+          <div className="invoice-toolbar">
+            <SearchableSelect
+              idPrefix="product"
+              label="افزودن کالا به فاکتور"
+              options={productOptions}
+              onSelect={(id) => { const product = products.find((item) => item.variant_id === id); if (product) add(product); }}
+              valueLabel={cart.length ? `${fa(cart.length)} قلم در فاکتور · برای افزودن کالای بعدی کلیک کن` : "انتخاب کالا از فهرست…"}
+              searchPlaceholder="جست‌وجو در نام یا کد کالا…"
+              emptyText="کالایی با این نام یا کد پیدا نشد."
+              hint={<>{fa(availableProductsCount)} کالای موجود · جست‌وجو هم‌زمان در نام و کد کالا انجام می‌شود.</>}
+            />
+          </div>
           <div className="sales-scroll invoice-body">
             <div className="invoice-customer">
               <div><span className="invoice-customer-label">مشتری فاکتور</span><strong>{selectedCustomer ? selectedCustomer.name : "مشتری گذری"}</strong></div>
               <small dir="ltr">{selectedCustomer ? selectedCustomer.phone || "بدون شماره تماس" : "فروش نقدی"}</small>
             </div>
             <JalaliDateTimePicker label="تاریخ و ساعت فاکتور" value={soldAtJalali} onChange={setSoldAtJalali} hint="تاریخ شمسی است و زمان بر اساس منطقهٔ زمانی تهران (‎+۰۳:۳۰) ثبت می‌شود؛ انتخاب روزهای گذشته هم مجاز است."/>
-            <label className="form-label">جست‌وجو و افزودن کالا<input className="search-input" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="نام، کد، دسته‌بندی، واریانت یا واحد…"/></label>
-          <div className="product-pick-list">{filtered.map((p) => {
-            const salePrice = Number(p.sale_price ?? 0);
-            const discountedPrice = Math.round(salePrice * (100 - Math.max(0, Math.min(100, parsedDiscountPercent))) / 100);
-            return <button type="button" className="product-pick" key={p.variant_id} onClick={() => add(p)} disabled={(p.quantity ?? 0) < 1}>
-              <span><strong>{p.product_code || "—"} · {p.product_name || "—"}</strong><small>{p.variant_label || "—"} · {p.sale_unit || "—"}</small></span>
-              <span className="pick-meta"><b>قیمت اولیه: {money(salePrice)}</b>{appliedDiscount > 0 && <small>پس از تخفیف: {money(discountedPrice)}</small>}<small>موجودی {fa(p.quantity ?? 0)} {p.sale_unit || ""}</small></span>
-            </button>;
-          })}{filtered.length === 0 && <div className="empty-state">کالایی پیدا نشد.</div>}</div>
-                    <div className="section-heading"><div><h2>اقلام فاکتور</h2><p>{fa(cart.length)} قلم</p></div></div>
+            <div className="section-heading"><div><h2>اقلام فاکتور</h2><p>{fa(cart.length)} قلم</p></div></div>
           {cart.length === 0 ? <div className="cart-empty">برای شروع، از فهرست کالا یک مورد انتخاب کنید.</div> : <div className="table-wrap"><table><thead><tr><th>کد و نام کالا</th><th>تعداد</th><th>قیمت اولیهٔ واحد</th>{appliedDiscount > 0 && <><th>قیمت نهاییٔ واحد</th><th>تخفیف قلم</th></>}<th>مبلغ نهایی</th><th/></tr></thead><tbody>{pricedCart.map(({ line, unitPrice, discountedUnitPrice, lineDiscount, lineTotal }) => <tr key={line.product.variant_id}><td>{line.product.product_code || "—"} · {line.product.product_name || "—"}<small style={{ display: "block" }}>{line.product.variant_label || "—"} · {line.product.sale_unit || "—"}</small></td><td><div className="quantity-controls"><button type="button" onClick={() => qty(line.product.variant_id, -1)}>−</button><span>{fa(line.quantity)}</span><button type="button" onClick={() => qty(line.product.variant_id, 1)}>＋</button></div></td><td>{money(unitPrice)}</td>{appliedDiscount > 0 && <><td>{money(discountedUnitPrice)}</td><td>{money(lineDiscount)}</td></>}<td>{money(lineTotal)}</td><td><button type="button" className="text-button" onClick={() => setCart((current) => current.filter((item) => item.product.variant_id !== line.product.variant_id))}>حذف</button></td></tr>)}</tbody></table></div>}
           <label className="form-label">تخفیف کل فاکتور (درصد)<input type="number" min="0" max="100" step="0.01" value={discountPercent} onChange={(e) => setDiscountPercent(e.target.value)} /></label>
           {customerId && <label className="form-label">مبلغ پرداخت‌شده (تومان)<input type="number" min="0" max={total} value={paid === "" ? String(total) : paid} onChange={(e) => setPaid(e.target.value)} /></label>}
