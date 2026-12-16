@@ -16,7 +16,14 @@ export default function StoreSetupPage() {
 
   useEffect(() => {
     const editRequested = new URLSearchParams(window.location.search).get("edit") === "1";
-    fetch("/api/store").then((response) => response.json()).then((data) => {
+    fetch("/api/store").then(async (response) => {
+      const data = await response.json();
+      // خطای خواندن از دیتابیس پنهان نمی‌شود و کاربر بی‌دلیل جابه‌جا نمی‌شود.
+      if (!response.ok) {
+        setError(data.message ?? "دریافت مشخصات فروشگاه از دیتابیس ناموفق بود.");
+        setChecked(true);
+        return;
+      }
       const isAdmin = data.user?.role === "admin";
       if (data.setupRequired && data.adminRequired) {
         setCanSkip(true);
@@ -30,7 +37,7 @@ export default function StoreSetupPage() {
       } else {
         router.replace(data.user ? "/" : "/admin/login");
       }
-    }).catch(() => setChecked(true));
+    }).catch(() => { setError("ارتباط با سرور برقرار نشد؛ دوباره تلاش کنید."); setChecked(true); });
   }, [router]);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -56,7 +63,7 @@ export default function StoreSetupPage() {
   return <main className="auth-page" dir="rtl"><form className="auth-card setup-card" onSubmit={submit}>
     <div className="brand-mark auth-mark">ف</div><p className="eyebrow">{editing ? "مدیریت مشخصات فروشگاه" : "راه‌اندازی فروشگاه · مرحلهٔ اول از ۲"}</p>
     <h1>{editing ? "مشخصات فروشگاه" : "فروشگاهتان را معرفی کنید"}</h1>
-    <p className="muted">{editing ? "اطلاعات پایه را تغییر دهید؛ تلفن و نشانی فقط در صورت انتخاب روی فاکتور چاپ می‌شوند." : "این مرحله اختیاری است. اطلاعات در دیتابیس محلی همین نسخه ذخیره می‌شوند و نام فروشگاه در برنامه و فاکتور می‌آید."}</p>
+    <p className="muted">{editing ? "اطلاعات پایه را تغییر دهید؛ تلفن و نشانی فقط در صورت انتخاب روی فاکتور چاپ می‌شوند." : "این مرحله اختیاری است. اطلاعات در دیتابیس فروشگاه (Supabase) ذخیره می‌شود و نام فروشگاه در برنامه و فاکتور می‌آید."}</p>
     <label>نوع فروشگاه<select name="storeType" required defaultValue={profile.storeType}><option value="" disabled>انتخاب کنید</option><option value="grocery">سوپرمارکت و خواربار</option><option value="hypermarket">هایپرمارکت</option><option value="clothing">پوشاک</option><option value="pharmacy">داروخانه</option><option value="other">سایر</option></select></label>
     <label>چه کالاهایی می‌فروشید؟<input name="products" required maxLength={200} defaultValue={profile.products} placeholder="مثلاً مواد غذایی، شوینده و نوشیدنی" /></label>
     <label>نام فروشگاه<input name="storeName" required minLength={2} maxLength={120} defaultValue={profile.storeName} placeholder="مثلاً فروشگاه بهار" /></label>

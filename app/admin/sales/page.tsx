@@ -3,6 +3,7 @@
 import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import StoreName from "@/components/store-name";
+import JalaliDateTimePicker, { jalaaliToTehranDate, tehranNowJalali } from "@/components/jalali-datetime-picker";
 
 // کالا و موجودی از Supabase (همان منبع صفحهٔ موجودی)
 type Product = {
@@ -46,19 +47,6 @@ type Customer = { id: number; name: string; phone: string | null; balance: numbe
 
 const money = (v: number) => `${new Intl.NumberFormat("fa-IR").format(v)} تومان`;
 const fa = (v: number) => new Intl.NumberFormat("fa-IR").format(v);
-function tehranDateTimeInput(date = new Date()) {
-  const parts = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Tehran", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).formatToParts(date);
-  const values = Object.fromEntries(parts.map((part) => [part.type, part.value]));
-  return `${values.year}-${values.month}-${values.day}T${values.hour}:${values.minute}`;
-}
-/** تبدیل مقدار input نوع datetime-local (به وقت تهران) به Date معتبر؛ در صورت نامعتبر بودن null. */
-function fromTehranLocal(value: string): Date | null {
-  const trimmed = value.trim();
-  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?$/.test(trimmed)) return null;
-  const normalized = trimmed.length === 16 ? `${trimmed}:00` : trimmed;
-  const parsed = new Date(`${normalized}+03:30`);
-  return Number.isFinite(parsed.getTime()) ? parsed : null;
-}
 function priceCart(cart: CartLine[], discount: number) {
   const subtotal = cart.reduce((sum, line) => sum + Number(line.product.sale_price ?? 0) * line.quantity, 0);
   let remainder = Math.max(0, Math.min(subtotal, Math.round(discount)));
@@ -94,7 +82,8 @@ export default function SalesPage() {
   const [products, setProducts] = useState<Product[]>([]);
   const [cart, setCart] = useState<CartLine[]>([]);
   const [discountPercent, setDiscountPercent] = useState("0");
-  const [soldAtLocal, setSoldAtLocal] = useState(() => tehranDateTimeInput());
+  // مقدار شمسی به قالب YYYY/MM/DD HH:mm؛ پیش‌فرض: تاریخ و ساعت فعلی تهران.
+  const [soldAtJalali, setSoldAtJalali] = useState(() => tehranNowJalali());
   const [query, setQuery] = useState("");
   const [error, setError] = useState("");
   const [invoice, setInvoice] = useState<Invoice | null>(null);
@@ -104,7 +93,8 @@ export default function SalesPage() {
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [customerId, setCustomerId] = useState("");
   const [customerQuery, setCustomerQuery] = useState("");
-  const [customerFormOpen, setCustomerFormOpen] = useState(false);
+  // مشتری انتخاب‌شده برای نمایش در پنل فاکتور (شناسهٔ ارسالی به API همان customerId است).
+  const [selectedCustomer, setSelectedCustomer] = useState<Customer | null>(null);
   const [paid, setPaid] = useState("");
   // یک شناسهٔ یکتا برای هر تلاش ثبت؛ تا موفقیت ثابت می‌ماند تا ارسال مجدد، فاکتور را دوباره ثبت نکند.
   const requestIdRef = useRef<string>(newRequestId());
@@ -183,10 +173,17 @@ export default function SalesPage() {
     );
   }
 
+  /** انتخاب مشتری با یک کلیک؛ همان لحظه در پنل فاکتور مشخص می‌شود. */
+  function chooseCustomer(customer: Customer | null) {
+    setSelectedCustomer(customer);
+    setCustomerId(customer ? String(customer.id) : "");
+    setPaid("");
+  }
+
   async function submit(event: FormEvent) {
     event.preventDefault();
     setError("");
-    const soldAt = fromTehranLocal(soldAtLocal);
+    const soldAt = jalaaliToTehranDate(soldAtJalali);
     if (!soldAt) { setError("تاریخ و ساعت فاکتور را کامل و درست وارد کنید (مثال: ۱۴۰۵/۰۹/۲۵ - ۱۴:۳۰)."); return; }
     if (soldAt.getTime() > Date.now() + 60 * 60 * 1000) { setError("تاریخ و ساعت فاکتور نمی‌تواند بیش از یک ساعت در آینده باشد."); return; }
     if (soldAt.getTime() < Date.parse("2000-01-01T00:00:00Z")) { setError("تاریخ فاکتور معتبر نیست."); return; }
@@ -209,8 +206,9 @@ export default function SalesPage() {
       setInvoice(d.invoice);
       setCart([]);
       setDiscountPercent("0");
-      setSoldAtLocal(tehranDateTimeInput());
+      setSoldAtJalali(tehranNowJalali());
       setCustomerId("");
+      setSelectedCustomer(null);
       setCustomerQuery("");
       setPaid("");
       requestIdRef.current = newRequestId();
@@ -220,20 +218,6 @@ export default function SalesPage() {
     } finally {
       setBusy(false);
     }
-  }
-
-  async function createCustomer(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const form = new FormData(event.currentTarget);
-    setError("");
-    const response = await fetch("/api/customers", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: form.get("name"), phone: form.get("phone"), notes: form.get("notes") }) });
-    const data = await response.json();
-    if (!response.ok) { setError(data.message ?? "ثبت مشتری انجام نشد."); return; }
-    await loadCustomers(String(data.name ?? ""));
-    setCustomerId(String(data.id));
-    setCustomerQuery(String(data.name ?? ""));
-    setPaid("");
-    setCustomerFormOpen(false);
   }
 
   async function createProduct(event: FormEvent<HTMLFormElement>) {
@@ -258,10 +242,43 @@ export default function SalesPage() {
     <aside className="sidebar"><Link className="brand" href="/admin"><span className="brand-mark">ف</span><span><strong><StoreName /></strong><small>مدیریت فروشگاه</small></span></Link><div className="menu-caption">فروش</div><nav className="side-menu"><Link className="menu-item" href="/admin">⌂ <span>داشبورد</span></Link><Link className="menu-item active" href="/admin/sales">＋ <span>فاکتور جدید</span></Link></nav></aside>
     <section className="main-panel">
       <header className="topbar"><div><div className="breadcrumb">فروشگاه / فروش</div><h1>صدور فاکتور فروش</h1></div><Link className="text-link" href="/admin">بازگشت به داشبورد ←</Link></header>
-      <div className="sales-layout">
-        <section className="sales-products">
-          <div className="section-heading"><div><h2>انتخاب کالا</h2><p>جستجو بر اساس نام، کد، دسته‌بندی، واریانت یا واحد</p></div><button type="button" className="secondary-button" onClick={() => setAddOpen(true)}>＋ کالای جدید</button></div>
-          <input className="search-input" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="جستجوی کالا…"/>
+      <div className="sales-workspace">
+        <section className="sales-customers" aria-label="انتخاب مشتری">
+          <div className="sales-panel-head">
+            <div><h2>مشتریان</h2><p>جست‌وجو کن و با یک کلیک انتخاب کن.</p></div>
+            <span className="panel-count">{fa(customers.length)} مشتری</span>
+          </div>
+          <label className="customer-search">
+            <input className="search-input" value={customerQuery} onChange={(e) => setCustomerQuery(e.target.value)} placeholder="جست‌وجوی نام یا شماره موبایل…" aria-label="جست‌وجوی مشتری"/>
+          </label>
+          <div className="sales-scroll customer-list" role="listbox" aria-label="فهرست مشتریان">
+            <button type="button" role="option" aria-selected={!customerId} className={`customer-card${customerId ? "" : " selected"}`} onClick={() => chooseCustomer(null)}>
+              <span className="customer-card-main"><strong>مشتری گذری</strong><small>فروش نقدی، بدون ثبت مانده حساب</small></span>
+              {!customerId && <span className="pick-badge">انتخاب‌شده</span>}
+            </button>
+            {customers.map((customer) => {
+              const isSelected = String(customer.id) === customerId;
+              return <button type="button" role="option" aria-selected={isSelected} key={customer.id} className={`customer-card${isSelected ? " selected" : ""}`} onClick={() => chooseCustomer(customer)}>
+                <span className="customer-card-main"><strong>{customer.name}</strong><small dir="ltr">{customer.phone || "بدون شماره تماس"}</small></span>
+                <span className="customer-card-meta"><small>مانده: {money(customer.balance)}</small>{isSelected && <span className="pick-badge">انتخاب‌شده</span>}</span>
+              </button>;
+            })}
+            {customers.length === 0 && <div className="empty-state">{customerQuery ? "مشتری‌ای با این جست‌وجو پیدا نشد." : "هنوز مشتری‌ای ثبت نشده است."}<br/><small>افزودن مشتری از بخش «مشتریان» انجام می‌شود.</small></div>}
+          </div>
+        </section>
+
+        <form className="sales-invoice" onSubmit={submit}>
+          <div className="sales-panel-head">
+            <div><h2>فاکتور فروش</h2><p>کالا، تعداد، تخفیف و تاریخ فاکتور</p></div>
+            <button type="button" className="secondary-button" onClick={() => setAddOpen(true)}>＋ کالای جدید</button>
+          </div>
+          <div className="sales-scroll invoice-body">
+            <div className="invoice-customer">
+              <div><span className="invoice-customer-label">مشتری فاکتور</span><strong>{selectedCustomer ? selectedCustomer.name : "مشتری گذری"}</strong></div>
+              <small dir="ltr">{selectedCustomer ? selectedCustomer.phone || "بدون شماره تماس" : "فروش نقدی"}</small>
+            </div>
+            <JalaliDateTimePicker label="تاریخ و ساعت فاکتور" value={soldAtJalali} onChange={setSoldAtJalali} hint="تاریخ شمسی است و زمان بر اساس منطقهٔ زمانی تهران (‎+۰۳:۳۰) ثبت می‌شود؛ انتخاب روزهای گذشته هم مجاز است."/>
+            <label className="form-label">جست‌وجو و افزودن کالا<input className="search-input" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="نام، کد، دسته‌بندی، واریانت یا واحد…"/></label>
           <div className="product-pick-list">{filtered.map((p) => {
             const salePrice = Number(p.sale_price ?? 0);
             const discountedPrice = Math.round(salePrice * (100 - Math.max(0, Math.min(100, parsedDiscountPercent))) / 100);
@@ -270,24 +287,20 @@ export default function SalesPage() {
               <span className="pick-meta"><b>قیمت اولیه: {money(salePrice)}</b>{appliedDiscount > 0 && <small>پس از تخفیف: {money(discountedPrice)}</small>}<small>موجودی {fa(p.quantity ?? 0)} {p.sale_unit || ""}</small></span>
             </button>;
           })}{filtered.length === 0 && <div className="empty-state">کالایی پیدا نشد.</div>}</div>
-        </section>
-        <form className="cart-panel" onSubmit={submit}>
-          <div className="section-heading"><div><h2>انتخاب مشتری</h2><p>برای ثبت ماندهٔ حساب، مشتری را انتخاب کنید.</p></div><button type="button" className="secondary-button" onClick={() => setCustomerFormOpen(true)}>＋ افزودن مشتری جدید</button></div>
-          <label className="form-label">جستجو بر اساس نام یا شماره تلفن<input value={customerQuery} onChange={(e) => setCustomerQuery(e.target.value)} placeholder="نام یا شماره تلفن مشتری…"/></label>
-          <div className="customer-results">{customers.slice(0, 8).map((customer) => <button type="button" key={customer.id} className={`product-pick${String(customer.id) === customerId ? " active" : ""}`} onClick={() => { setCustomerId(String(customer.id)); setCustomerQuery(customer.name); setPaid(""); }}><span><strong>{customer.name}</strong><small>{customer.phone || "بدون شماره تلفن"}</small></span><span className="pick-meta"><small>مانده حساب: {money(customer.balance)}</small></span></button>)}{customerQuery && customers.length === 0 && <div className="empty-state">مشتری پیدا نشد.</div>}</div>
-          <label className="form-label"><input type="checkbox" checked={!customerId} onChange={(event) => { if (event.target.checked) { setCustomerId(""); setPaid(""); } }} /> مشتری گذری</label>
-          <label className="form-label">تاریخ و ساعت فاکتور<input type="datetime-local" value={soldAtLocal} onChange={(event) => setSoldAtLocal(event.target.value)} required/><small>زمان بر اساس منطقهٔ زمانی تهران ثبت می‌شود.</small></label>
-          <div className="section-heading"><div><h2>اقلام فاکتور</h2><p>{fa(cart.length)} قلم</p></div></div>
+                    <div className="section-heading"><div><h2>اقلام فاکتور</h2><p>{fa(cart.length)} قلم</p></div></div>
           {cart.length === 0 ? <div className="cart-empty">برای شروع، از فهرست کالا یک مورد انتخاب کنید.</div> : <div className="table-wrap"><table><thead><tr><th>کد و نام کالا</th><th>تعداد</th><th>قیمت اولیهٔ واحد</th>{appliedDiscount > 0 && <><th>قیمت نهاییٔ واحد</th><th>تخفیف قلم</th></>}<th>مبلغ نهایی</th><th/></tr></thead><tbody>{pricedCart.map(({ line, unitPrice, discountedUnitPrice, lineDiscount, lineTotal }) => <tr key={line.product.variant_id}><td>{line.product.product_code || "—"} · {line.product.product_name || "—"}<small style={{ display: "block" }}>{line.product.variant_label || "—"} · {line.product.sale_unit || "—"}</small></td><td><div className="quantity-controls"><button type="button" onClick={() => qty(line.product.variant_id, -1)}>−</button><span>{fa(line.quantity)}</span><button type="button" onClick={() => qty(line.product.variant_id, 1)}>＋</button></div></td><td>{money(unitPrice)}</td>{appliedDiscount > 0 && <><td>{money(discountedUnitPrice)}</td><td>{money(lineDiscount)}</td></>}<td>{money(lineTotal)}</td><td><button type="button" className="text-button" onClick={() => setCart((current) => current.filter((item) => item.product.variant_id !== line.product.variant_id))}>حذف</button></td></tr>)}</tbody></table></div>}
           <label className="form-label">تخفیف کل فاکتور (درصد)<input type="number" min="0" max="100" step="0.01" value={discountPercent} onChange={(e) => setDiscountPercent(e.target.value)} /></label>
           {customerId && <label className="form-label">مبلغ پرداخت‌شده (تومان)<input type="number" min="0" max={total} value={paid === "" ? String(total) : paid} onChange={(e) => setPaid(e.target.value)} /></label>}
+          {error && <div className="notice error-notice">{error}</div>}
+          </div>
+          <div className="sales-footer">
           <div className="totals"><div><span>جمع جزء</span><strong>{money(subtotal)}</strong></div>{appliedDiscount > 0 && <div><span>تخفیف ({fa(Math.max(0, Math.min(100, parsedDiscountPercent)))}٪)</span><strong>{money(appliedDiscount)}</strong></div>}<div className="grand-total"><span>مبلغ نهایی</span><strong>{money(total)}</strong></div>{customerId && <div><span>مانده بدهی این فاکتور</span><strong>{money(Math.max(0, total - Number(paid === "" ? total : paid || 0)))}</strong></div>}</div>
-          {error && <div className="notice error-notice">{error}</div>}<button className="primary-button full-button" disabled={busy || cart.length === 0}>{busy ? "در حال ثبت…" : "ثبت و صدور فاکتور"}</button>
+            <button className="primary-button full-button" disabled={busy || cart.length === 0}>{busy ? "در حال ثبت…" : "ثبت و صدور فاکتور"}</button>
+          </div>
         </form>
       </div>
     </section>
     {addOpen && <div className="modal-backdrop"><form className="modal-card" onSubmit={createProduct}><button type="button" className="modal-close" onClick={() => setAddOpen(false)}>×</button><h2>افزودن کالای جدید</h2><p className="muted">می‌توانید کالا را معرفی کنید. موجودی اولیه با صفر ثبت می‌شود و فقط مدیر می‌تواند موجودی و بهای خرید را تکمیل کند.</p><label>نام کالا<input name="name" required maxLength={150}/></label><div className="form-grid"><label>مشخصات واریانت (اختیاری)<input name="variantLabel" maxLength={80}/></label><label>واحد فروش<input name="saleUnit" defaultValue="عدد" required maxLength={50}/></label><label>قیمت فروش (تومان)<input name="salePrice" type="number" min="0" required/></label></div>{error && <div className="notice error-notice">{error}</div>}<button className="primary-button full-button">ثبت کالا</button></form></div>}
-    {customerFormOpen && <div className="modal-backdrop"><form className="modal-card" onSubmit={createCustomer}><button type="button" className="modal-close" onClick={() => setCustomerFormOpen(false)}>×</button><h2>افزودن مشتری جدید</h2><label>نام مشتری<input name="name" required minLength={2} maxLength={150}/></label><label>شماره تلفن<input name="phone" maxLength={50}/></label><label>توضیحات اختیاری<textarea name="notes" maxLength={500}/></label>{error && <div className="notice error-notice">{error}</div>}<button className="primary-button full-button">ثبت و انتخاب مشتری</button></form></div>}
     {invoice && <div className="modal-backdrop"><div className="modal-card invoice-card" id="print-invoice"><header className="invoice-store-header"><h1>{store.storeName}</h1>{store.phone && <p>تلفن: {store.phone}</p>}{store.address && <p>{store.address}</p>}</header><div className="notice success-notice">فاکتور با موفقیت در سیستم ثبت شد.</div><h2>فاکتور فروش</h2><p>شماره فاکتور: <strong>{invoice.invoiceNumber}</strong></p><p>مشتری: <strong>{invoice.customerName || "مشتری گذری"}</strong></p><p>تاریخ و ساعت فاکتور: <strong>{new Date(invoice.soldAt).toLocaleString("fa-IR", { timeZone: "Asia/Tehran" })}</strong></p><div className="invoice-lines">{invoice.items.map((item, i) => <div key={i}><span>{item.name}{item.unit ? ` (${item.unit})` : ""} × {fa(item.quantity)}<br/>قیمت اولیهٔ واحد: {money(item.unitPrice)}{invoice.discount > 0 && <><br/>قیمت نهاییٔ واحد: {money(item.discountedUnitPrice)}</>}</span><strong>{money(item.lineTotal)}</strong></div>)}</div><p>جمع جزء: <strong>{money(invoice.subtotal)}</strong></p>{invoice.discount > 0 && <p>تخفیف ({fa(invoice.discountPercent)}٪): <strong>{money(invoice.discount)}</strong></p>}<h3>مبلغ نهایی: {money(invoice.total)}</h3><p>مبلغ پرداخت‌شده: <strong>{money(invoice.paid)}</strong></p><p>مانده بدهی: <strong>{money(invoice.remaining)}</strong></p><div className="modal-actions"><button type="button" className="secondary-button" onClick={() => window.print()}>چاپ فاکتور</button><button type="button" className="primary-button" onClick={() => setInvoice(null)}>ثبت فاکتور جدید</button><button type="button" className="text-button" onClick={() => setInvoice(null)}>بستن</button></div></div></div>}
   </main>;
 }

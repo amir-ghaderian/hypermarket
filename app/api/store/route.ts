@@ -3,21 +3,35 @@ import { userCount } from "@/lib/auth";
 import { getStoreProfile, saveStoreProfile, storeSetupComplete } from "@/lib/store";
 import { currentUser } from "@/lib/auth";
 
+/** جزئیات خطای Supabase برای لاگ سرور (کلید سکرت هرگز به پاسخ کاربر نمی‌رود). */
+function describeError(error: unknown) {
+  if (error && typeof error === "object") {
+    const value = error as { message?: string; code?: string; details?: string; hint?: string };
+    return { message: value.message ?? String(error), code: value.code ?? null, details: value.details ?? null, hint: value.hint ?? null };
+  }
+  return { message: String(error), code: null, details: null, hint: null };
+}
+
 export async function GET() {
-  const store = getStoreProfile();
   const user = await currentUser();
-  return NextResponse.json({ success: true, store, setupRequired: !store.storeName, adminRequired: (await userCount()) === 0, user: user ? { role: user.role } : null });
+  try {
+    const store = await getStoreProfile();
+    return NextResponse.json({ success: true, store, setupRequired: !store.storeName, adminRequired: (await userCount()) === 0, user: user ? { role: user.role } : null });
+  } catch (error) {
+    console.error("Store profile fetch from Supabase failed:", describeError(error));
+    return NextResponse.json({ success: false, message: "دریافت مشخصات فروشگاه از دیتابیس ناموفق بود." }, { status: 500 });
+  }
 }
 
 export async function POST(request: Request) {
   const user = await currentUser();
   const allowEdit = user?.role === "admin";
-  if ((await userCount()) > 0 || storeSetupComplete()) {
-    if (!allowEdit) {
-      return NextResponse.json({ message: user ? "فقط مدیر می‌تواند مشخصات فروشگاه را تغییر دهد." : "برای تغییر مشخصات فروشگاه با حساب مدیر وارد شوید." }, { status: user ? 403 : 401 });
-    }
-  }
   try {
+    if ((await userCount()) > 0 || (await storeSetupComplete())) {
+      if (!allowEdit) {
+        return NextResponse.json({ message: user ? "فقط مدیر می‌تواند مشخصات فروشگاه را تغییر دهد." : "برای تغییر مشخصات فروشگاه با حساب مدیر وارد شوید." }, { status: user ? 403 : 401 });
+      }
+    }
     const body = await request.json();
     const profile = {
       storeType: String(body.storeType ?? "").trim().slice(0, 80),
@@ -38,9 +52,10 @@ export async function POST(request: Request) {
       if (error instanceof Error && error.message.includes("قبلاً")) return NextResponse.json({ message: error.message }, { status: 409 });
       throw error;
     }
+    // موفقیت فقط پس از ذخیرهٔ واقعی در Supabase برگردانده می‌شود.
     return NextResponse.json({ success: true });
   } catch (error) {
-    console.error("Store setup failed", error);
-    return NextResponse.json({ message: "ثبت اطلاعات فروشگاه انجام نشد." }, { status: 500 });
+    console.error("Store setup save to Supabase failed:", describeError(error));
+    return NextResponse.json({ message: "ثبت مشخصات فروشگاه در دیتابیس انجام نشد." }, { status: 500 });
   }
 }

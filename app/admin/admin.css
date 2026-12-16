@@ -1064,3 +1064,80 @@ tbody tr:last-child td { border-bottom: 0; }
 /* Hypermarket Admin: هماهنگ با فونت فروشگاه */
 html, body { font-family: var(--font-vazirmatn), Tahoma, sans-serif; }
 button, input, textarea, select { font-family: var(--font-vazirmatn), Tahoma, sans-serif; }
+
+
+/* ===== چیدمان دوپنلی صفحهٔ صدور فاکتور (مشتریان | فاکتور) ===== */
+.sales-workspace {
+  display: grid;
+  grid-template-columns: minmax(280px, 0.78fr) minmax(0, 1.22fr);
+  gap: 20px;
+  align-items: stretch;
+  height: calc(100vh - 148px);
+  min-height: 520px;
+  padding: 0 34px 28px;
+}
+.sales-customers,
+.sales-invoice {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  padding: 18px;
+  border: 1px solid var(--border);
+  border-radius: 13px;
+  background: white;
+}
+.sales-panel-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 14px; }
+.sales-panel-head h2 { margin: 0; font-size: 16px; }
+.sales-panel-head p { margin: 6px 0 0; color: var(--muted); font-size: 11px; }
+.panel-count { flex: none; padding: 5px 10px; color: var(--green); font-size: 11px; font-weight: 700; background: var(--green-soft); border-radius: 999px; }
+
+/* جست‌وجوی مشتری بالای فهرست */
+.customer-search { display: block; margin-bottom: 12px; }
+.customer-search .search-input { margin-bottom: 0; }
+
+/* ناحیهٔ اسکرول مستقل هر پنل (اسکرول به پنل دیگر و صفحه سرایت نمی‌کند) */
+.sales-scroll { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+
+.customer-list { display: grid; gap: 8px; align-content: start; padding-left: 2px; }
+.customer-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  padding: 11px 13px;
+  text-align: right;
+  background: white;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+}
+.customer-card:hover { border-color: #9fb6a0; background: #fbfdfb; }
+.customer-card.selected { border-color: #4f7f5f; background: #f1f7f2; box-shadow: 0 0 0 3px #315b4312; }
+.customer-card-main { min-width: 0; }
+.customer-card-main strong { display: block; font-size: 13px; }
+.customer-card-main small,
+.customer-card-meta small { display: block; margin-top: 5px; color: var(--muted); font-size: 10px; }
+.customer-card-meta { flex: none; text-align: left; }
+.pick-badge { display: inline-block; margin-top: 6px; padding: 2px 8px; color: #fff; font-size: 10px; font-weight: 700; background: #4f7f5f; border-radius: 999px; }
+
+.invoice-body { display: grid; gap: 14px; align-content: start; padding-left: 2px; }
+.invoice-body .form-label { margin: 0; }
+.invoice-body .product-pick-list { max-height: 34vh; }
+.invoice-customer { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 14px; background: #f4f8f5; border: 1px solid #dbe6dd; border-radius: 10px; }
+.invoice-customer strong { display: block; margin-top: 4px; font-size: 15px; }
+.invoice-customer small { color: var(--muted); font-size: 11px; }
+.invoice-customer-label { color: var(--muted); font-size: 11px; font-weight: 700; }
+
+/* جمع فاکتور و دکمهٔ ثبت همیشه پایین پنل و در دید */
+.sales-footer { flex: none; margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--border); background: white; }
+.sales-footer .totals { margin: 0 0 10px; padding-top: 0; border-top: 0; }
+.sales-footer .full-button { margin-top: 0; }
+
+@media (max-width: 900px) {
+  .sales-workspace { grid-template-columns: 1fr; height: auto; min-height: 0; padding: 0 14px 20px; }
+  .sales-customers { max-height: 52vh; }
+  .sales-invoice { max-height: 84vh; }
+  .invoice-body .product-pick-list { max-height: 32vh; }
+  .sales-panel-head { align-items: center; }
+}
