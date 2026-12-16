@@ -12,7 +12,7 @@ export async function GET(request: Request) {
   try {
     const supabase = supabaseAdmin();
     const search = q.replace(/[^\p{L}\p{N}\s+\-]/gu, " ").trim();
-    let customerQuery = supabase.from("customers").select("id, name, phone, notes, customer_type, wholesale_discount_percent, created_at").order("id", { ascending: false }).limit(500);
+    let customerQuery = supabase.from("customers").select("id, name, phone, notes, created_at").order("id", { ascending: false }).limit(500);
     if (search) customerQuery = customerQuery.or(`name.ilike.%${search}%,phone.ilike.%${search}%`);
     const [customersResult, salesResult, paymentsResult] = await Promise.all([
       customerQuery,
@@ -60,21 +60,16 @@ export async function POST(request: Request) {
     const name = clean(body.name, 150);
     const phone = clean(body.phone, 50);
     const notes = clean(body.notes, 500);
-    const customerType = body.customerType ?? "regular";
-    const wholesaleDiscountPercent = body.wholesaleDiscountPercent === undefined
-      ? customerType === "wholesale" ? 10 : 0
-      : Number(body.wholesaleDiscountPercent);
     if (name.length < 2) return NextResponse.json({ message: "نام مشتری الزامی است." }, { status: 400 });
-    if (!(["regular", "wholesale"] as unknown[]).includes(customerType) || !Number.isSafeInteger(wholesaleDiscountPercent) || wholesaleDiscountPercent < 0 || wholesaleDiscountPercent > 100) return NextResponse.json({ message: "نوع مشتری یا درصد تخفیف معتبر نیست." }, { status: 400 });
 
     const supabase = supabaseAdmin();
     const { data, error } = await supabase
       .from("customers")
-      .insert({ name, phone: phone || null, notes: notes || null, customer_type: customerType, wholesale_discount_percent: wholesaleDiscountPercent })
-      .select("id, customer_type, wholesale_discount_percent")
+      .insert({ name, phone: phone || null, notes: notes || null })
+      .select("id")
       .single();
     if (error) throw error;
-    return NextResponse.json({ success: true, id: Number(data.id), name, phone: phone || null, customerType: data.customer_type, wholesaleDiscountPercent: data.wholesale_discount_percent }, { status: 201 });
+    return NextResponse.json({ success: true, id: Number(data.id), name, phone: phone || null }, { status: 201 });
   } catch (error) {
     console.error("Customer creation failed:", error);
     return NextResponse.json({ message: "ثبت مشتری انجام نشد." }, { status: 500 });

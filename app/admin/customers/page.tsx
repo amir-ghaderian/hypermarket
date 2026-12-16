@@ -4,12 +4,12 @@ import { FormEvent, useEffect, useState } from "react";
 import Link from "next/link";
 import StoreName from "@/components/store-name";
 
-type Customer = { id: number; name: string; phone: string | null; notes: string | null; customer_type: "regular" | "wholesale"; wholesale_discount_percent: number; balance: number };
+type Customer = { id: number; name: string; phone: string | null; notes: string | null; balance: number };
 
 export default function CustomersPage() {
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [query, setQuery] = useState("");
-  const [form, setForm] = useState({ name: "", phone: "", notes: "", customerType: "regular" as "regular" | "wholesale", wholesaleDiscountPercent: "10" });
+  const [form, setForm] = useState({ name: "", phone: "", notes: "" });
   const [editingId, setEditingId] = useState<number | null>(null);
   const [isAdmin, setIsAdmin] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -44,12 +44,12 @@ export default function CustomersPage() {
 
   function startEditing(customer: Customer) {
     setEditingId(customer.id);
-    setForm({ name: customer.name, phone: customer.phone ?? "", notes: customer.notes ?? "", customerType: customer.customer_type ?? "regular", wholesaleDiscountPercent: String(customer.wholesale_discount_percent ?? 10) });
+    setForm({ name: customer.name, phone: customer.phone ?? "", notes: customer.notes ?? "" });
     setMessage(""); setError("");
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
 
-  function cancelEditing() { setEditingId(null); setForm({ name: "", phone: "", notes: "", customerType: "regular", wholesaleDiscountPercent: "10" }); setMessage(""); setError(""); }
+  function cancelEditing() { setEditingId(null); setForm({ name: "", phone: "", notes: "" }); setMessage(""); setError(""); }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault(); setError(""); setMessage(""); setBusy(true);
@@ -62,7 +62,7 @@ export default function CustomersPage() {
       const d = await r.json();
       if (!r.ok) throw new Error(d.message);
       setMessage(editingId ? "اطلاعات مشتری ویرایش شد." : "مشتری جدید ثبت شد.");
-      setEditingId(null); setForm({ name: "", phone: "", notes: "", customerType: "regular", wholesaleDiscountPercent: "10" });
+      setEditingId(null); setForm({ name: "", phone: "", notes: "" });
       await load();
     } catch (e) {
       setError(e instanceof Error ? e.message : "ذخیرهٔ مشتری ناموفق بود.");
@@ -91,8 +91,6 @@ export default function CustomersPage() {
           <label>نام مشتری<input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} required maxLength={150} placeholder="مثلاً مریم احمدی"/></label>
           <label>شماره تماس<input value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} maxLength={50} dir="ltr" placeholder="09xxxxxxxxx"/></label>
           <label>توضیحات<input value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} maxLength={500} placeholder="یادداشت اختیاری"/></label>
-          <label>نوع مشتری<select value={form.customerType} onChange={(e) => setForm({ ...form, customerType: e.target.value as "regular" | "wholesale" })}><option value="regular">عادی</option><option value="wholesale">عمده</option></select></label>
-          {form.customerType === "wholesale" && <label>تخفیف پیش‌فرض عمده (درصد)<input type="number" min="0" max="100" step="1" value={form.wholesaleDiscountPercent} onChange={(e) => setForm({ ...form, wholesaleDiscountPercent: e.target.value })} required/></label>}
           {error && <div className="notice error-notice">{error}</div>}
           {message && <div className="notice success-notice">{message}</div>}
           <button className="primary-button full-button" disabled={busy}>{busy ? "لطفاً صبر کنید…" : editingId ? "ذخیرهٔ تغییرات" : "ثبت مشتری"}</button>
@@ -101,15 +99,14 @@ export default function CustomersPage() {
         <section className="staff-list">
           <div className="section-heading"><div><h2>فهرست مشتریان</h2><p>{fa(customers.length)} مشتری</p></div><button type="button" className="secondary-button" onClick={() => void load()}>به‌روزرسانی</button></div>
           <input className="search-input" value={query} onChange={(e) => setQuery(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") void load(); }} placeholder="جستجوی نام یا شماره تماس…"/>
-          <div className="table-wrap"><table><thead><tr><th>نام</th><th>شماره تماس</th><th>نوع / تخفیف</th><th>مانده حساب</th><th>عملیات</th></tr></thead><tbody>
-            {loading ? <tr><td colSpan={5}>در حال دریافت…</td></tr> : customers.map((customer) => <tr key={customer.id}>
+          <div className="table-wrap"><table><thead><tr><th>نام</th><th>شماره تماس</th><th>مانده حساب</th><th>عملیات</th></tr></thead><tbody>
+            {loading ? <tr><td colSpan={4}>در حال دریافت…</td></tr> : customers.map((customer) => <tr key={customer.id}>
               <td>{customer.name}</td>
               <td dir="ltr">{customer.phone || "—"}</td>
-              <td>{customer.customer_type === "wholesale" ? `عمده · ${fa(customer.wholesale_discount_percent)}٪` : "عادی"}</td>
               <td className={customer.balance > 0 ? "stock-empty" : ""}>{money(customer.balance)}</td>
               <td><div className="report-actions"><Link className="secondary-button" href={`/customers/${customer.id}`}>صورت‌حساب</Link><button type="button" className="secondary-button" onClick={() => startEditing(customer)}>ویرایش</button>{isAdmin && <button type="button" className="secondary-button" onClick={() => void remove(customer)}>حذف</button>}</div></td>
             </tr>)}
-            {!loading && customers.length === 0 && <tr><td colSpan={5}>مشتری‌ای پیدا نشد.</td></tr>}
+            {!loading && customers.length === 0 && <tr><td colSpan={4}>مشتری‌ای پیدا نشد.</td></tr>}
           </tbody></table></div>
         </section>
       </div>

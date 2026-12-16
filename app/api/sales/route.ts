@@ -25,7 +25,7 @@ export async function GET(request: Request) {
       if (saleError) throw saleError;
       if (!sale) return NextResponse.json({ message: "فاکتور پیدا نشد." }, { status: 404 });
       const [{ data: items, error: itemsError }, { data: customer, error: customerError }, { data: seller, error: sellerError }] = await Promise.all([
-        supabase.from("sale_items").select("id, variant_id, quantity, unit_price, unit_cost").eq("sale_id", id),
+        supabase.from("sale_items").select("id, variant_id, quantity, unit_price").eq("sale_id", id),
         sale.customer_id ? supabase.from("customers").select("id, name, phone").eq("id", sale.customer_id).maybeSingle() : Promise.resolve({ data: null, error: null }),
         sale.created_by ? supabase.from("users").select("id, display_name").eq("id", sale.created_by).maybeSingle() : Promise.resolve({ data: null, error: null }),
       ]);
@@ -122,9 +122,11 @@ async function manageInvoice(request: Request, action: "edit" | "void") {
     let paidAmount = 0;
     if (action === "edit") {
       if (!Array.isArray(body.items) || body.items.length < 1 || body.items.length > 100) return NextResponse.json({ message: "اقلام فاکتور معتبر نیست." }, { status: 400 });
-      discount = Number(body.discount);
+      // تخفیف فاکتور همانند ثبت، مستقل و بر مبنای درصد است.
+      const discountPercent = body.discountPercent === undefined || body.discountPercent === null || body.discountPercent === "" ? 0 : Number(body.discountPercent);
+      if (!Number.isFinite(discountPercent) || discountPercent < 0 || discountPercent > 100) return NextResponse.json({ message: "درصد تخفیف باید عددی بین ۰ و ۱۰۰ باشد." }, { status: 400 });
       paidAmount = Number(body.paidAmount);
-      if (!Number.isSafeInteger(discount) || discount < 0 || !Number.isSafeInteger(paidAmount) || paidAmount < 0) return NextResponse.json({ message: "تخفیف یا مبلغ پرداختی معتبر نیست." }, { status: 400 });
+      if (!Number.isSafeInteger(paidAmount) || paidAmount < 0) return NextResponse.json({ message: "مبلغ پرداختی معتبر نیست." }, { status: 400 });
       if (body.customerId !== null && body.customerId !== "") {
         customerId = Number(body.customerId);
         if (!Number.isSafeInteger(customerId) || customerId < 1) return NextResponse.json({ message: "مشتری معتبر نیست." }, { status: 400 });
@@ -149,6 +151,12 @@ async function manageInvoice(request: Request, action: "edit" | "void") {
       const variantMap = new Map((variants ?? []).map((row) => [row.id, row]));
       if (variantMap.size !== ids.length) return NextResponse.json({ message: "یکی از کالاهای فاکتور پیدا نشد." }, { status: 400 });
       items = ids.map((variantId) => { const variant = variantMap.get(variantId)!; const item = normalized.get(variantId)!; return { variant_id: variantId, quantity: item.quantity, unit_price: item.unitPrice, unit_cost: oldCost.get(variantId) ?? Number(variant.purchase_price_toman ?? 0) }; });
+      // تخفیف از جمع اقلام همان درخواست محاسبه می‌شود تا ویرایش فاکتور سود را اشتباه نسازد.
+      // بهای تمام‌شدهٔ هر قلم از فاکتور قبلی (oldCost) یا از قیمت خرید کالا حفظ می‌شود.
+      const editGross = items.reduce((sum, item) => sum + item.unit_price * item.quantity, 0);
+      discount = Math.round(editGross * discountPercent / 100);
+      if (discount > editGross) return NextResponse.json({ message: "مبلغ تخفیف از جمع فاکتور بیشتر است." }, { status: 400 });
+      if (paidAmount > editGross - discount) return NextResponse.json({ message: "مبلغ پرداخت‌شده از مبلغ نهایی فاکتور بیشتر است." }, { status: 400 });
     }
     const { data, error } = await supabase.rpc("manage_sale", {
       p_sale_id: saleId, p_action: action, p_request_id: requestId,
@@ -197,15 +205,26 @@ export async function POST(request: Request) {
   try {
     const body = await request.json();
     const items = body.items as SaleLine[];
-    const requestedDiscount = body.discount === undefined || body.discount === null || body.discount === "" ? null : Number(body.discount);
+    const discountPercent = body.discountPercent === undefined || body.discountPercent === null || body.discountPercent === "" ? 0 : Number(body.discountPercent);
+    const requestedSoldAt = body.soldAt === undefined || body.soldAt === null || body.soldAt === "" ? new Date() : new Date(String(body.soldAt));
 
     if (
       !Array.isArray(items) ||
       items.length < 1 ||
       items.length > 100 ||
-      (user.role === "admin" && requestedDiscount !== null && (!Number.isSafeInteger(requestedDiscount) || requestedDiscount < 0))
+      !Number.isFinite(discountPercent) || discountPercent < 0 || discountPercent > 100 ||
+      !Number.isFinite(requestedSoldAt.getTime())
     ) {
       return NextResponse.json({ message: "اقلام فاکتور یا تخفیف معتبر نیست." }, { status: 400 });
+    }
+
+    // محدودیت زمانی منطقی: فاکتور روزهای گذشته مجاز است، ولی تاریخ گذشتهٔ نامعقول یا آیندهٔ دور پذیرفته نمی‌شود.
+    if (
+      !Number.isFinite(requestedSoldAt.getTime()) ||
+      requestedSoldAt.getTime() < Date.parse("2000-01-01T00:00:00Z") ||
+      requestedSoldAt.getTime() > Date.now() + 60 * 60 * 1000
+    ) {
+      return NextResponse.json({ message: "تاریخ و ساعت فاکتور باید بین سال ۲۰۰۰ میلادی و حداکثر یک ساعت آینده باشد." }, { status: 400 });
     }
 
     // ادغام بر اساس شناسهٔ واقعی واریانت (UUID)
@@ -229,20 +248,16 @@ export async function POST(request: Request) {
     // مشتری انتخاب‌شده باید در Supabase وجود داشته باشد (شناسهٔ واقعی)
     let customerId: number | null = null;
     let customerName: string | null = null;
-    let customerType: "regular" | "wholesale" = "regular";
-    let wholesaleDiscountPercent = 0;
     if (body.customerId !== undefined && body.customerId !== null && body.customerId !== "") {
       const candidate = Number(body.customerId);
       if (!Number.isSafeInteger(candidate) || candidate <= 0) {
         return NextResponse.json({ message: "مشتری انتخاب‌شده معتبر نیست." }, { status: 400 });
       }
-      const { data: customer, error: customerError } = await supabase.from("customers").select("id, name, customer_type, wholesale_discount_percent").eq("id", candidate).maybeSingle();
+      const { data: customer, error: customerError } = await supabase.from("customers").select("id, name").eq("id", candidate).maybeSingle();
       if (customerError) throw customerError;
       if (!customer) return NextResponse.json({ message: "مشتری انتخاب‌شده معتبر نیست." }, { status: 400 });
       customerId = Number(customer.id);
       customerName = customer.name;
-      customerType = customer.customer_type === "wholesale" ? "wholesale" : "regular";
-      wholesaleDiscountPercent = customerType === "wholesale" ? Number(customer.wholesale_discount_percent ?? 0) : 0;
     }
 
     const variantIds = [...normalized.keys()];
@@ -278,6 +293,7 @@ export async function POST(request: Request) {
       unit_price: number;
       unit_cost: number;
       name: string;
+      product_code: string;
       variant_label: string;
       sale_unit: string;
     }[] = [];
@@ -302,15 +318,14 @@ export async function POST(request: Request) {
         unit_price: variant.sale_price_toman ?? 0,
         unit_cost: variant.purchase_price_toman ?? 0,
         name: label,
+        product_code: product?.product_code ?? variant.variant_code,
         variant_label: variant.variant_label ?? "",
         sale_unit: variant.sale_unit ?? "",
       });
     }
 
     const gross = rows.reduce((sum, row) => sum + row.unit_price * row.quantity, 0);
-    const discount = user.role === "admin" && requestedDiscount !== null
-      ? requestedDiscount
-      : customerType === "wholesale" ? Math.round(gross * wholesaleDiscountPercent / 100) : 0;
+    const discount = Math.round(gross * discountPercent / 100);
     if (discount > gross) {
       return NextResponse.json({ message: "مبلغ تخفیف از مبلغ فاکتور بیشتر است." }, { status: 400 });
     }
@@ -341,6 +356,7 @@ export async function POST(request: Request) {
       p_created_by: user.id > 0 ? user.id : null,
       p_customer_id: customerId, // شناسهٔ واقعی مشتری Supabase (یا null)
       p_paid_amount: paid,
+      p_sold_at: requestedSoldAt.toISOString(),
       p_items: rows.map((row) => ({
         variant_id: row.variant_id,
         quantity: row.quantity,
@@ -349,14 +365,32 @@ export async function POST(request: Request) {
       })),
     });
 
-    const invoiceItems = rows.map((row) => ({
-      name: row.name,
-      variantLabel: row.variant_label,
-      unit: row.sale_unit,
-      quantity: row.quantity,
-      unitPrice: row.unit_price,
-      lineTotal: row.unit_price * row.quantity,
-    }));
+    const allocatedDiscounts = rows.map((row, index) => {
+      const exact = gross > 0 ? (row.unit_price * row.quantity * discount) / gross : 0;
+      const base = Math.floor(exact);
+      return { index, amount: base, fraction: exact - base };
+    });
+    let remainingDiscount = discount - allocatedDiscounts.reduce((sum, row) => sum + row.amount, 0);
+    for (const row of [...allocatedDiscounts].sort((a, b) => b.fraction - a.fraction)) {
+      if (remainingDiscount <= 0) break;
+      row.amount += 1;
+      remainingDiscount -= 1;
+    }
+    const invoiceItems = rows.map((row, index) => {
+      const lineDiscount = allocatedDiscounts.find((entry) => entry.index === index)?.amount ?? 0;
+      const lineTotal = row.unit_price * row.quantity - lineDiscount;
+      return {
+        name: row.name,
+        productCode: row.product_code,
+        variantLabel: row.variant_label,
+        unit: row.sale_unit,
+        quantity: row.quantity,
+        unitPrice: row.unit_price,
+        discountedUnitPrice: row.quantity ? lineTotal / row.quantity : row.unit_price,
+        lineDiscount,
+        lineTotal,
+      };
+    });
 
     if (rpcError) {
       const message = rpcError.message ?? "";
@@ -379,6 +413,7 @@ export async function POST(request: Request) {
             subtotal: Number(existing.total_amount) + Number(existing.discount),
             total: Number(existing.total_amount),
             discount: Number(existing.discount),
+            discountPercent: Number(existing.total_amount) + Number(existing.discount) > 0 ? Number((Number(existing.discount) / (Number(existing.total_amount) + Number(existing.discount)) * 100).toFixed(2)) : 0,
             paid: Number(existing.paid_amount),
             remaining: Number(existing.total_amount) - Number(existing.paid_amount),
             customerName: customerName ?? "مشتری گذری",
@@ -412,6 +447,7 @@ export async function POST(request: Request) {
           subtotal: gross,
           total: Number(savedSale.total_amount),
           discount: Number(savedSale.discount),
+          discountPercent,
           paid: Number(savedSale.paid_amount),
           remaining: Number(savedSale.total_amount) - Number(savedSale.paid_amount),
           customerName: customerName ?? "مشتری گذری",

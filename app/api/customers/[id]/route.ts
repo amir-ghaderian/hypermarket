@@ -20,7 +20,7 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
   try {
     const supabase = supabaseAdmin();
     const [customerResult, salesResult, paymentsResult] = await Promise.all([
-      supabase.from("customers").select("id, name, phone, notes, customer_type, wholesale_discount_percent, created_at").eq("id", id).maybeSingle(),
+      supabase.from("customers").select("id, name, phone, notes, created_at").eq("id", id).maybeSingle(),
       supabase.from("sales").select("id, invoice_number, total_amount, paid_amount, sold_at").eq("customer_id", id).is("voided_at", null).order("sold_at", { ascending: true }).order("id", { ascending: true }),
       supabase.from("payments").select("id, amount, method, notes, paid_at").eq("customer_id", id).order("paid_at", { ascending: true }).order("id", { ascending: true }),
     ]);
@@ -75,17 +75,12 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
     const name = clean(body.name, 150);
     const phone = clean(body.phone, 50);
     const notes = clean(body.notes, 500);
-    const customerType = body.customerType ?? "regular";
-    const wholesaleDiscountPercent = body.wholesaleDiscountPercent === undefined
-      ? customerType === "wholesale" ? 10 : 0
-      : Number(body.wholesaleDiscountPercent);
     if (name.length < 2) return NextResponse.json({ message: "نام مشتری الزامی است." }, { status: 400 });
-    if (!(["regular", "wholesale"] as unknown[]).includes(customerType) || !Number.isSafeInteger(wholesaleDiscountPercent) || wholesaleDiscountPercent < 0 || wholesaleDiscountPercent > 100) return NextResponse.json({ message: "نوع مشتری یا درصد تخفیف معتبر نیست." }, { status: 400 });
 
     const supabase = supabaseAdmin();
     const { data, error } = await supabase
       .from("customers")
-      .update({ name, phone: phone || null, notes: notes || null, customer_type: customerType, wholesale_discount_percent: wholesaleDiscountPercent })
+      .update({ name, phone: phone || null, notes: notes || null })
       .eq("id", id)
       .select("id")
       .maybeSingle();

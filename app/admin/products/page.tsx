@@ -55,6 +55,8 @@ export default function ProductsPage() {
   const [products, setProducts] = useState<Product[]>([]);
   const [form, setForm] = useState(emptyForm);
   const [editingProduct, setEditingProduct] = useState<Product | null>(null);
+  const [productFormOpen, setProductFormOpen] = useState(false);
+  const [productSearch, setProductSearch] = useState("");
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [deleting, setDeleting] = useState<string | null>(null);
@@ -147,6 +149,7 @@ export default function ProductsPage() {
     }
 
     setEditingProduct(product);
+    setProductFormOpen(true);
     setForm({
       name: product.name,
       variantLabel: product.variant_label ?? "",
@@ -167,6 +170,7 @@ export default function ProductsPage() {
 
   function cancelEditing() {
     setEditingProduct(null);
+    setProductFormOpen(false);
     setForm(emptyForm);
     setMessage("");
     setError("");
@@ -224,6 +228,7 @@ export default function ProductsPage() {
 
       setEditingProduct(null);
       setForm(emptyForm);
+      setProductFormOpen(false);
       await loadProducts();
     } catch (err) {
       setError(
@@ -260,6 +265,7 @@ export default function ProductsPage() {
 
       if (editingProduct && editingProduct.product_id === product.product_id) {
         setEditingProduct(null);
+        setProductFormOpen(false);
         setForm(emptyForm);
       }
 
@@ -284,6 +290,15 @@ export default function ProductsPage() {
 
     return productCodeCollator.compare(codeA, codeB);
   });
+
+  const normalizedSearch = normalizeProductCode(productSearch).toLocaleLowerCase("fa");
+  const filteredProducts = normalizedSearch
+    ? sortedProducts.filter((product) => {
+        const code = normalizeProductCode(`${product.product_code ?? ""} ${product.variant_code ?? ""}`).toLocaleLowerCase("fa");
+        const name = product.name.toLocaleLowerCase("fa");
+        return code.includes(normalizedSearch) || name.includes(normalizedSearch);
+      })
+    : sortedProducts;
 
   const modelCount = new Set(
     products.map((product) => product.product_id),
@@ -311,16 +326,30 @@ export default function ProductsPage() {
       <section className="products-panel">
         <div className="products-panel-heading">
           <div>
-            <h2>{editingProduct ? "ویرایش کالا" : "ثبت کالای جدید"}</h2>
-            <p>
-              {editingProduct
-                ? `کد مدل ${editingProduct.product_code} حفظ می‌شود. تغییرات را ذخیره کن.`
-                : "کد مدل به‌صورت خودکار تولید می‌شود. مشخصات واریانت اختیاری است."}
-            </p>
+            <h2>{editingProduct ? "ویرایش کالا" : "ویرایش کالا و موجودی"}</h2>
+            <p>{editingProduct ? `کد مدل ${editingProduct.product_code} حفظ می‌شود. تغییرات را ذخیره کن.` : "برای ثبت کالا یا اصلاح اطلاعات، از گزینه‌های زیر استفاده کن."}</p>
           </div>
+          {!editingProduct && <button
+            className="refresh-button"
+            type="button"
+            onClick={() => {
+              if (productFormOpen) {
+                setProductFormOpen(false);
+                setForm(emptyForm);
+                setMessage("");
+                setError("");
+              } else {
+                setProductFormOpen(true);
+                setMessage("");
+                setError("");
+              }
+            }}
+            disabled={saving}
+          >{productFormOpen ? "بستن فرم" : "ثبت کالای جدید"}</button>}
         </div>
 
-        <form className="product-form" onSubmit={handleSubmit}>
+        {productFormOpen && <form className="product-form" onSubmit={handleSubmit}>
+          <h3 style={{ gridColumn: "1 / -1", margin: 0 }}>{editingProduct ? "ویرایش اطلاعات کالا" : "ثبت کالای جدید"}</h3>
           {editingProduct && (
             <label>
               کد مدل
@@ -607,7 +636,7 @@ export default function ProductsPage() {
               </button>
             )}
           </div>
-        </form>
+        </form>}
 
         {message && <p className="product-message success">{message}</p>}
         {error && <p className="product-message error">{error}</p>}
@@ -619,7 +648,13 @@ export default function ProductsPage() {
             <h2>فهرست کالاهای انبار</h2>
             <p>برای اصلاح مشخصات یا موجودی، روی «ویرایش» بزن.</p>
           </div>
+        </div>
 
+        <div style={{ display: "flex", alignItems: "end", justifyContent: "space-between", gap: 12, marginBottom: 20, flexWrap: "wrap" }}>
+          <label style={{ display: "flex", flexDirection: "column", gap: 8, flex: "1 1 280px", maxWidth: 520, color: "#424940", fontSize: 13, fontWeight: 700 }}>
+            جست‌وجوی کد یا نام کالا
+            <input className="product-search-input" type="search" value={productSearch} onChange={(event) => setProductSearch(event.target.value)} placeholder="مثلاً K102 یا نام کالا" style={{ width: "100%", minHeight: 44, padding: "10px 12px", color: "#242923", background: "#fbfcfa", border: "1px solid #dfe4dc", borderRadius: 9, outline: "none", font: "inherit", fontWeight: 400 }} />
+          </label>
           <button
             className="refresh-button"
             type="button"
@@ -652,7 +687,7 @@ export default function ProductsPage() {
                 </tr>
               </thead>
               <tbody>
-                {sortedProducts.map((product) => (
+                {filteredProducts.map((product) => (
                   <tr
                     key={`${product.product_id}-${product.variant_id ?? "none"}`}
                   >
@@ -721,6 +756,7 @@ export default function ProductsPage() {
                     </td>
                   </tr>
                 ))}
+                {filteredProducts.length === 0 && <tr><td colSpan={8} style={{ textAlign: "center", padding: 24 }}>کالایی با این کد یا نام پیدا نشد.</td></tr>}
               </tbody>
             </table>
           </div>

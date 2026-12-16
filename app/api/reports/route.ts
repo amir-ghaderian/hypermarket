@@ -41,6 +41,7 @@ export async function GET() {
     const activeToday = rows.filter((row) => row.sold_at >= todayStart && row.sold_at < tomorrowStart);
     const invoicesToday = activeToday.map((row) => ({
       id: Number(row.id), invoice_number: row.invoice_number, total_amount: Number(row.total_amount), discount: Number(row.discount), sold_at: row.sold_at,
+      profit: (profitBySale.get(Number(row.id)) ?? 0) - Number(row.discount ?? 0),
       seller_name: row.created_by ? users.get(Number(row.created_by)) ?? null : null,
       customer_name: row.customer_id ? customers.get(Number(row.customer_id)) ?? null : null,
     }));
@@ -54,7 +55,7 @@ export async function GET() {
       invoice_count: activeToday.length,
       sales_total: activeToday.reduce((sum, row) => sum + Number(row.total_amount), 0),
       discounts: activeToday.reduce((sum, row) => sum + Number(row.discount), 0),
-      gross_profit: activeToday.reduce((sum, row) => sum + (profitBySale.get(Number(row.id)) ?? 0), 0),
+      gross_profit: invoicesToday.reduce((sum, row) => sum + row.profit, 0),
     }, today: invoicesToday, monthly: [...monthlyMap.values()].sort((a, b) => a.month.localeCompare(b.month)), recent: rows.slice(0, 8).map((row) => ({ invoice_number: row.invoice_number, total_amount: Number(row.total_amount), sold_at: row.sold_at, seller_name: row.created_by ? users.get(Number(row.created_by)) ?? null : null })) });
   } catch (error) {
     console.error("Reports fetch from Supabase failed:", error);
