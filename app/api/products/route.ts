@@ -1,4 +1,3 @@
-
 import { NextResponse } from "next/server";
 import { currentUser } from "@/lib/auth";
 import { supabaseAdmin } from "@/lib/supabase-admin";
@@ -6,8 +5,31 @@ import { resolveProductImage } from "@/lib/product-image";
 
 function validAmount(value: unknown): number | null {
   if (value === null || value === undefined || value === "") return null;
+
   const number = Number(value);
+
   return Number.isSafeInteger(number) && number >= 0 ? number : null;
+}
+
+/** اعتبارسنجی مبلغ اختیاری؛ مقدار خالی معتبر است و به null تبدیل می‌شود. */
+function optionalAmount(
+  value: unknown,
+): { value: number | null; valid: boolean } {
+  if (
+    value === null ||
+    value === undefined ||
+    (typeof value === "string" && value.trim() === "")
+  ) {
+    return { value: null, valid: true };
+  }
+
+  const number = Number(value);
+
+  if (!Number.isSafeInteger(number) || number < 0) {
+    return { value: null, valid: false };
+  }
+
+  return { value: number, valid: true };
 }
 
 /** فهرست محصولات و تنوع‌ها همراه با موجودی از Supabase */
@@ -121,9 +143,13 @@ export async function POST(request: Request) {
 
     const isAdmin = user.role === "admin";
 
-    const purchasePrice = isAdmin
-      ? validAmount(body.purchasePrice)
-      : 0;
+    // قیمت خرید برای مدیر اختیاری است؛ مقدار خالی به null تبدیل می‌شود.
+    // برای کاربران غیرمدیر، مقدار پیش‌فرض قبلی حفظ شده است.
+    const purchasePriceResult = isAdmin
+      ? optionalAmount(body.purchasePrice)
+      : { value: 0, valid: true };
+
+    const purchasePrice = purchasePriceResult.value;
 
     const salePrice = validAmount(body.salePrice);
 
@@ -156,7 +182,7 @@ export async function POST(request: Request) {
     }
 
     if (
-      purchasePrice === null ||
+      !purchasePriceResult.valid ||
       salePrice === null ||
       stock === null ||
       (body.oldPrice !== null &&
@@ -267,7 +293,8 @@ export async function POST(request: Request) {
     return NextResponse.json(
       {
         success: false,
-        message: "ثبت کالا انجام نشد. اطلاعات ورودی و اتصال Supabase را بررسی کن.",
+        message:
+          "ثبت کالا انجام نشد. اطلاعات ورودی و اتصال Supabase را بررسی کن.",
       },
       { status: 500 },
     );
@@ -304,7 +331,10 @@ export async function PATCH(request: Request) {
     const variantLabel = String(body.variantLabel ?? "").trim().slice(0, 80);
     const saleUnit = String(body.saleUnit ?? "").trim().slice(0, 50);
 
-    const purchasePrice = validAmount(body.purchasePrice);
+    // قیمت خرید اختیاری است؛ مقدار خالی معتبر و برابر null است.
+    const purchasePriceResult = optionalAmount(body.purchasePrice);
+    const purchasePrice = purchasePriceResult.value;
+
     const salePrice = validAmount(body.salePrice);
     const stock = validAmount(body.stock);
 
@@ -337,7 +367,7 @@ export async function PATCH(request: Request) {
     }
 
     if (
-      purchasePrice === null ||
+      !purchasePriceResult.valid ||
       salePrice === null ||
       stock === null ||
       (body.oldPrice !== null &&
