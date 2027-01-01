@@ -5,6 +5,11 @@ export function formatPrice(value: number): string {
   return new Intl.NumberFormat("fa-IR").format(Math.round(value));
 }
 
+/** مبلغ را با جداکنندهٔ هزارگان فارسی و واحد تومان برمی‌گرداند. */
+export function formatToman(value: number): string {
+  return `${formatPrice(value)} تومان`;
+}
+
 /** آیا محصول قیمت تخفیف‌خورده دارد؟ */
 export function isDiscounted(
   product: Pick<Product, "price" | "oldPrice">

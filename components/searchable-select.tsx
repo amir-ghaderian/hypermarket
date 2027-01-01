@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { normalizeFaText } from "@/lib/fa-search";
 
 /**
  * کادر انتخاب با جست‌وجوی داخلی و منوی بازشونده (Searchable Dropdown).
@@ -20,16 +21,8 @@ export type SearchableOption = {
   disabled?: boolean;
 };
 
-/** یکسان‌سازی متن برای جست‌وجو: ارقام فارسی/عربی، ی/ک عربی و نیم‌فاصله */
-function normalize(value: string): string {
-  return value
-    .replace(/[\u06F0-\u06F9]/g, (digit) => String(digit.charCodeAt(0) - 0x06f0))
-    .replace(/[\u0660-\u0669]/g, (digit) => String(digit.charCodeAt(0) - 0x0660))
-    .replace(/[يى]/g, "ی")
-    .replace(/ك/g, "ک")
-    .replace(/\u200c/g, "")
-    .toLowerCase();
-}
+/** یکسان‌سازی متن برای جست‌وجو (منطق مشترک در lib/fa-search) */
+const normalize = normalizeFaText;
 
 const countOf = (value: number) => new Intl.NumberFormat("fa-IR").format(value);
 

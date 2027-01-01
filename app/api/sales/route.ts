@@ -1,10 +1,16 @@
 import { NextResponse } from "next/server";
 import { currentUser } from "@/lib/auth";
 import { supabaseAdmin } from "@/lib/supabase-admin";
+import {
+  UUID_RE,
+  belowCostMessage,
+  canSeePurchaseCost,
+  isBelowPurchaseCost,
+  loadSaleVariants,
+  parseSaleItems,
+} from "@/lib/sale-pricing";
 
-type SaleLine = { variantId: string; quantity: number };
-
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+type SaleLine = { variantId: string; quantity: number; unitPrice?: number | null };
 
 /**
  * دریافت فهرست فاکتورها — دادهٔ واقعی Supabase (sales + sale_items + users + customers).
@@ -197,6 +203,11 @@ export async function DELETE(request: Request) {
  *
  * IDEMPOTENCY: کلاینت یک `requestId` می‌فرستد و شمارهٔ فاکتور از آن ساخته می‌شود.
  * ارسال دوبارهٔ همان درخواست به خطای یکتایی می‌خورد و فاکتور دوباره ثبت/کسر نمی‌شود.
+ *
+ * قیمت فروش: هر قلم می‌تواند `unitPrice` دستی داشته باشد (برای فاکتور دست‌نویس یا
+ * قیمت توافقی). قاعدهٔ کسب‌وکار اینجاست اعمال می‌شود: `unitPrice` هرگز نباید از
+ * بهای خرید همان کالا (`product_variants.purchase_price_toman`) کمتر باشد؛ در
+ * صورت نقض، درخواست با پیام فارسی رد می‌شود و چیزی ثبت نمی‌شود.
  */
 export async function POST(request: Request) {
   const user = await currentUser();
@@ -227,20 +238,11 @@ export async function POST(request: Request) {
       return NextResponse.json({ message: "تاریخ و ساعت فاکتور باید بین سال ۲۰۰۰ میلادی و حداکثر یک ساعت آینده باشد." }, { status: 400 });
     }
 
-    // ادغام بر اساس شناسهٔ واقعی واریانت (UUID)
-    const normalized = new Map<string, number>();
-    for (const item of items) {
-      const variantId = typeof item.variantId === "string" ? item.variantId.trim() : "";
-      const quantity = Number(item.quantity);
-      if (
-        !UUID_RE.test(variantId) ||
-        !Number.isSafeInteger(quantity) ||
-        quantity < 1 ||
-        quantity > 100000
-      ) {
-        return NextResponse.json({ message: "تعداد یا کالای انتخاب‌شده معتبر نیست." }, { status: 400 });
-      }
-      normalized.set(variantId, (normalized.get(variantId) ?? 0) + quantity);
+    // ادغام بر اساس شناسهٔ واقعی واریانت (UUID) — قیمت فروش هر قلم اختیاری است
+    // و در صورت نبودن، قیمت فروش ثبت‌شدهٔ همان کالا استفاده می‌شود.
+    const parsedItems = parseSaleItems(items);
+    if ("error" in parsedItems) {
+      return NextResponse.json({ message: parsedItems.error }, { status: 400 });
     }
 
     const supabase = supabaseAdmin();
@@ -260,15 +262,10 @@ export async function POST(request: Request) {
       customerName = customer.name;
     }
 
-    const variantIds = [...normalized.keys()];
+    const variantIds = parsedItems.items.map((item) => item.variantId);
+    const canSeeCost = canSeePurchaseCost(user.role);
 
-    const { data: variants, error: variantsError } = await supabase
-      .from("product_variants")
-      .select(
-        "id, product_id, variant_code, variant_label, sale_unit, sale_price_toman, purchase_price_toman",
-      )
-      .in("id", variantIds);
-    if (variantsError) throw variantsError;
+    const variantById = await loadSaleVariants(supabase, variantIds);
 
     const { data: balances, error: balancesError } = await supabase
       .from("inventory_balances")
@@ -276,14 +273,13 @@ export async function POST(request: Request) {
       .in("variant_id", variantIds);
     if (balancesError) throw balancesError;
 
-    const productIds = [...new Set((variants ?? []).map((v) => v.product_id))];
+    const productIds = [...new Set([...variantById.values()].map((v) => v.product_id))];
     const { data: products, error: productsError } = await supabase
       .from("products")
       .select("id, product_code, name")
       .in("id", productIds);
     if (productsError) throw productsError;
 
-    const variantById = new Map((variants ?? []).map((v) => [v.id, v]));
     const productById = new Map((products ?? []).map((p) => [p.id, p]));
     const balanceByVariant = new Map((balances ?? []).map((b) => [b.variant_id, b]));
 
@@ -298,25 +294,36 @@ export async function POST(request: Request) {
       sale_unit: string;
     }[] = [];
 
-    for (const [id, quantity] of normalized) {
-      const variant = variantById.get(id);
+    for (const item of parsedItems.items) {
+      const variant = variantById.get(item.variantId);
       if (!variant) {
         return NextResponse.json({ message: "کالای انتخاب‌شده پیدا نشد." }, { status: 400 });
       }
       const product = productById.get(variant.product_id);
-      const stock = Number(balanceByVariant.get(id)?.quantity ?? 0);
+      const stock = Number(balanceByVariant.get(item.variantId)?.quantity ?? 0);
       const label = product?.name ?? variant.variant_code;
-      if (stock < quantity) {
+      if (stock < item.quantity) {
         return NextResponse.json(
           { message: `موجودی «${label}» کافی نیست (موجودی فعلی: ${stock}).` },
           { status: 409 },
         );
       }
+      // قیمت فروش: مقدار دستیِ کاربر، وگرنه قیمت فروش ثبت‌شدهٔ کالا.
+      const unitPrice = item.unitPrice ?? Number(variant.sale_price_toman ?? 0);
+      // قاعدهٔ کسب‌وکار: قیمت فروش هرگز کمتر از بهای خرید همان کالا نیست.
+      // این بررسی در سمت سرور انجام می‌شود و از رابط کاربری قابل دور زدن نیست.
+      if (isBelowPurchaseCost(unitPrice, variant)) {
+        return NextResponse.json(
+          { message: belowCostMessage(label, unitPrice, variant, canSeeCost) },
+          { status: 400 },
+        );
+      }
       rows.push({
-        variant_id: id,
-        quantity,
-        unit_price: variant.sale_price_toman ?? 0,
-        unit_cost: variant.purchase_price_toman ?? 0,
+        variant_id: item.variantId,
+        quantity: item.quantity,
+        unit_price: unitPrice,
+        // بهای تمام‌شده همیشه از دیتابیس خوانده می‌شود؛ نه از درخواست کاربر.
+        unit_cost: Number(variant.purchase_price_toman ?? 0),
         name: label,
         product_code: product?.product_code ?? variant.variant_code,
         variant_label: variant.variant_label ?? "",
